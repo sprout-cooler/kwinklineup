@@ -1,0 +1,8 @@
+{
+  "docker-project": {
+    "projects": [
+      { "name": "kwinklineup", "path": "docker" }
+    ]
+  },
+  "api-scope": []
+}

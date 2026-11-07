@@ -1,0 +1,37 @@
+# 便携 fnpack（约 3.9MB 单文件，按需分发，不进仓库）
+.tools/
+
+# 本地运行数据与调试产物
+.dev-data/
+.dev-data-gateway/
+*.log
+.tmp*/
+.DS_Store
+Thumbs.db
+
+# 依赖与源码编译产物
+node_modules/
+dist/
+build/
+*.zip
+
+# fpk 构建中间产物（真正的产物只应落在 releases/ 下）
+appdir/
+output/
+*.unpacked/
+*.tgz
+*.fpk.tmp
+
+# 打包产物默认不入库……
+*.fpk
+# ……但 releases/ 下的「版本化发布包」与构建记录必须放行并提交留档
+!releases/
+!releases/**/*.fpk
+!releases/build-log.json
+
+# 含账号/密码/Token 的向导值文件，绝对禁止提交
+config.env
+.env
+
+# AI 记忆属于本地工作数据，不进仓库
+.workbuddy/memory/

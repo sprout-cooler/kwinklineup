@@ -1,0 +1,35 @@
+# docker-compose.yaml —— 飞牛 fnOS「统一网关」形态（fpk 专用）
+#
+# ⚠️ 与 deploy/ 下的独立 Docker 形态必须分成两份，不靠开关复用（金标准 F1）。
+# ⚠️ image 必须带版本化标签并由 scripts/sync-version.mjs 同步（金标准 C2）：
+#    fpk 升级只换磁盘文件，不带版本标签 + 不 up -d --build 就会一直跑旧镜像。
+# ⚠️ api 容器挂 ${TRIM_APPDEST}:/host，socket 落 /host/app.sock，
+#    与 app/ui/config 的 gatewaySocket=app.sock 一致。
+# ⚠️ 运行数据（lineup.json）挂 ${TRIM_PKGVAR}/data，升级保留；
+#    绝不挂安装目录本身（历史教训：升级会清空用户数据）。
+# ⚠️ container_name 必须与 cmd/main 的 status 检查一致。
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: kwinklineup:1.0.0
+    container_name: kwinklineup-api
+    restart: unless-stopped
+    environment:
+      - GATEWAY_PREFIX=/app/kwinklineup
+      - SOCKET_PATH=/host/app.sock
+      - APP_VERSION=1.0.0
+      - DATA_DIR=/data
+      - STATIC_DIR=/srv/www
+      - SEED_DEMO=1
+    volumes:
+      - ${TRIM_APPDEST}:/host
+      - ${TRIM_PKGVAR}/data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /host/app.sock"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s

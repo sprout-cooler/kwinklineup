@@ -1,0 +1,16 @@
+# 三段式：统一换行 + 二进制清单 + 生命周期脚本强制 LF（金标准 A5）
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.fpk binary
+*.tgz binary
+*.gz binary
+*.exe binary
+
+cmd/* text eol=lf
+*.sh text eol=lf
+manifest text eol=lf
+Dockerfile text eol=lf

@@ -1,0 +1,21 @@
+{
+  "name": "kwinklineup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "片单：只维护影视元数据的家庭多用户片单应用（fpk + Docker 双形态）",
+  "scripts": {
+    "start": "node kwinklineup/app/server/server.js",
+    "dev": "node scripts/fake-gateway.mjs",
+    "test": "node --test tests/unit/*.test.mjs",
+    "smoke": "node tests/smoke-api.mjs",
+    "smoke:protocol": "node tests/smoke-protocol.mjs",
+    "check": "node scripts/check-package.mjs && python scripts/check_fpk_package.py kwinklineup",
+    "verify": "npm run test && npm run smoke && npm run smoke:protocol && node scripts/check-package.mjs",
+    "version:sync": "node scripts/sync-version.mjs",
+    "build:fpk": "node scripts/build-fpk.js kwinklineup",
+    "icons": "python scripts/generate-icons.py",
+    "repo:urls": "node scripts/set-repo-urls.mjs"
+  },
+  "engines": { "node": ">=22" },
+  "license": "UNLICENSED"
+}

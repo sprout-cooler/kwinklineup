@@ -1,0 +1,7 @@
+# .dockerignore —— 只作用于 docker build；fnpack 不看它（本项目无 node_modules，无需额外 slim）
+ui/
+docker/*.yaml
+docker/.dockerignore
+**/*.map
+**/.DS_Store
+**/Thumbs.db

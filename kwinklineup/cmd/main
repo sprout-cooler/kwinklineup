@@ -1,0 +1,35 @@
+#!/bin/bash
+# cmd/main —— Docker 化应用的运行控制
+#
+# start / stop 由 fnOS 框架按 config/resource 的 docker-project 管理，这里返回 0；
+# status 必须准确：0 = 运行中，3 = 未运行（金标准 C13）。
+# ⚠️ CONTAINER_NAME 必须与 app/docker/docker-compose.yaml 的 container_name 一致。
+# ⚠️ 不做端口预探测：Trim 环境缺少端口查询工具，探测分支会退化成「视为空闲」而静默选错端口。
+CONTAINER_NAME="kwinklineup-api"
+
+is_running() {
+  if command -v docker >/dev/null 2>&1; then
+    docker inspect "$CONTAINER_NAME" 2>/dev/null | grep -q '"Status": "running"'
+  else
+    return 1
+  fi
+}
+
+case "$1" in
+  start)
+    # 清掉残留 socket，否则容器内再次 listen 会失败
+    if [ -n "$TRIM_APPDEST" ]; then rm -f "${TRIM_APPDEST}/app.sock"; fi
+    exit 0
+    ;;
+  stop)
+    exit 0
+    ;;
+  status)
+    if is_running; then exit 0; fi
+    exit 3
+    ;;
+  *)
+    echo "Unknown command: $1" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    exit 1
+    ;;
+esac

@@ -1,0 +1,8 @@
+# .dockerignore —— 实际生效文件（构建上下文根 = kwinklineup/app/）
+# app/docker/.dockerignore 是同内容的说明副本，供打包门禁检查使用。
+ui/
+docker/*.yaml
+docker/.dockerignore
+**/*.map
+**/.DS_Store
+**/Thumbs.db

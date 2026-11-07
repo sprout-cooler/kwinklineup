@@ -1,0 +1,26 @@
+; 片单 kwinklineup —— 关键约定（改动前先读）
+;
+; ⚠️ 统一网关形态：容器内服务监听 Unix Socket（${TRIM_APPDEST}/app.sock），
+;    因此不声明 service_port、checkport=false；app/ui/config 的 gatewaySocket 必须同为 app.sock。
+; ⚠️ platform=all 只说明「应用包内不含架构二进制」；运行时由 Docker 镜像承载，
+;    基础镜像 node:22-alpine 自带 amd64/arm64 官方多架构清单。
+; ⚠️ 版本号由 scripts/build-fpk.js 在每次打包前自动递增并写回本文件；
+;    scripts/sync-version.mjs 会同步改写 app/server/version.js、compose 的 image 标签、
+;    README 版本表与 package.json，禁止手工改回旧号复用。
+; ⚠️ 本项目只保存元数据，容器内没有任何真实媒体文件，也没有 data-share 用户目录。
+appname=kwinklineup
+version=1.0.0
+display_name=片单
+desc=家庭影视元数据片单：收藏与管理电影、剧集、纪录片、动画的标题、类型、年份、导演演员、简介、封面链接、资料链接与标签；支持家庭多用户、共享片单、个人待看/已看、评分与影评隔离。不上传、不存储、不播放真实媒体文件。
+source=thirdparty
+platform=all
+maintainer=kwink
+maintainer_url=https://blog.kwink.cn
+distributor=kwink
+distributor_url=https://blog.kwink.cn
+desktop_uidir=ui
+desktop_applaunchname=kwinklineup.main
+os_min_version=1.1.3100
+ctl_stop=true
+checkport=false
+changelog=首个版本：片单与条目管理、类型/年份/标签/状态筛选排序、家庭多用户与权限、个人状态评分影评隔离、示例元数据与基础数据校验。

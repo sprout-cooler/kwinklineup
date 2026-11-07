@@ -1,0 +1,642 @@
+/* global document, window, localStorage, fetch, FormData, URL, URLSearchParams */
+/* 片单 · 前端（原生 JS，无构建、无外部依赖）
+ * ⚠️ 所有 API 都基于 document.baseURI 计算的相对基址，绝不写死 /api 或 /app/xxx。
+ * ⚠️ 不依赖仅在安全上下文可用的浏览器加密 / 剪贴板 API：局域网 IP 是非安全上下文（金标准 C11）。
+ * ⚠️ 不用内联事件处理器（CSP script-src 'self'），统一走事件委托。
+ */
+(function () {
+  'use strict';
+
+  const API_BASE = new URL('api/', document.baseURI).href;
+  const TOKEN_KEY = 'kwinklineup.token';
+
+  const state = {
+    boot: null, token: null, lists: [], tags: [], items: [], my: {},
+    total: 0, page: 1, pageSize: 12, activeListId: '',
+    filters: { q: '', type: '', tag: '', status: '', yearFrom: '', yearTo: '', sort: 'created_at', order: 'desc' }
+  };
+
+  const $ = (id) => document.getElementById(id);
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  /** 只放行 http(s) 与站内相对路径，避免 javascript: / data: 注入 */
+  function safeUrl(u) {
+    const s = String(u || '');
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.startsWith('/') && !s.startsWith('//')) return s;
+    return '';
+  }
+  function fmtTime(t) { return t ? String(t).replace('T', ' ').slice(0, 16) : ''; }
+  function labelOf(list, value) {
+    const hit = (list || []).find((x) => x.value === value);
+    return hit ? hit.label : value;
+  }
+
+  let toastTimer = null;
+  function toast(msg, isError) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = 'toast' + (isError ? ' is-error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('is-hidden'), 3200);
+  }
+
+  async function api(path, opts) {
+    const o = opts || {};
+    const headers = { 'Accept': 'application/json' };
+    if (o.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+    let res;
+    try {
+      res = await fetch(API_BASE + path, {
+        method: o.method || 'GET', headers,
+        body: o.body === undefined ? undefined : JSON.stringify(o.body)
+      });
+    } catch (e) { throw new Error('无法连接服务：' + e.message); }
+    let json;
+    try { json = await res.json(); }
+    catch { throw new Error(`服务返回了非 JSON 内容（HTTP ${res.status}），请检查网关前缀配置`); }
+    if (!res.ok || !json.ok) {
+      const e = new Error((json.error && json.error.message) || `请求失败（HTTP ${res.status}）`);
+      e.status = res.status;
+      e.detail = json.error;
+      throw e;
+    }
+    return json.data;
+  }
+
+  function errText(err) {
+    if (err.detail && err.detail.fields && err.detail.fields.length) {
+      return err.detail.fields.map((f) => `${f.field}: ${f.message}`).join('；');
+    }
+    return err.message;
+  }
+
+  /* ------------------------------------------------------------ 弹窗 */
+  function openDialog(opts) {
+    const root = $('dialog-root');
+    root.innerHTML =
+      '<div class="dialog-backdrop"><div class="dialog' + (opts.wide ? ' wide' : '') + '" role="dialog" aria-modal="true">' +
+      '<div class="dialog-head"><h3>' + esc(opts.title) + '</h3>' +
+      '<button type="button" class="dialog-close" data-action="dialog-close" aria-label="关闭">×</button></div>' +
+      '<form id="dlg-form"><div class="dialog-body">' + opts.body + '</div>' +
+      '<div class="dialog-foot">' + (opts.extra || '') +
+      '<button type="button" class="btn" data-action="dialog-close">关闭</button>' +
+      (opts.submitText ? '<button type="submit" class="btn btn-primary">' + esc(opts.submitText) + '</button>' : '') +
+      '</div></form></div></div>';
+    const close = () => { root.innerHTML = ''; };
+    const form = root.querySelector('#dlg-form');
+    const errEl = root.querySelector('#dlg-error');
+    root.querySelector('.dialog-backdrop').addEventListener('click', (e) => {
+      if (e.target.classList.contains('dialog-close') || e.target.classList.contains('dialog-backdrop')) close();
+    });
+    if (opts.onSubmit) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = form.querySelector('[type="submit"]');
+        if (btn) btn.disabled = true;
+        try { await opts.onSubmit(new FormData(form), close); }
+        catch (err) { if (errEl) errEl.textContent = errText(err); else toast(errText(err), true); }
+        finally { if (btn) btn.disabled = false; }
+      });
+    }
+    return close;
+  }
+  function dialogErr() { return '<p id="dlg-error" class="form-error" role="alert"></p>'; }
+
+  /* ------------------------------------------------------------ 启动 */
+  async function boot() {
+    state.token = localStorage.getItem(TOKEN_KEY) || '';
+    let data;
+    try { data = await api('bootstrap'); }
+    catch (e) { toast(errText(e), true); return; }
+    state.boot = data;
+    if (data.mode === 'gateway' && state.token) { state.token = ''; localStorage.removeItem(TOKEN_KEY); }
+    if (!data.member) { showLogin(); return; }
+    showApp();
+    fillSelects();
+    await Promise.all([loadLists(), loadTags()]);
+    await loadItems();
+  }
+
+  function showLogin() {
+    $('login-view').classList.remove('is-hidden');
+    $('app-view').classList.add('is-hidden');
+  }
+  function showApp() {
+    $('login-view').classList.add('is-hidden');
+    $('app-view').classList.remove('is-hidden');
+    const b = state.boot;
+    $('family-name').textContent = b.family ? b.family.name : '家庭影视元数据';
+    $('current-user').textContent = b.member.display_name + (b.member.role === 'admin' ? ' · 管理员' : '');
+    $('app-mode').textContent = b.mode === 'gateway' ? 'fnOS 网关' : '独立 Docker';
+    $('app-version').textContent = b.version;
+    const admin = b.member.role === 'admin';
+    $('btn-members').style.display = admin ? '' : 'none';
+    $('btn-password').style.display = b.mode === 'gateway' ? 'none' : '';
+    $('btn-logout').style.display = b.mode === 'gateway' ? 'none' : '';
+  }
+
+  function fillSelects() {
+    const e = state.boot.enums;
+    $('f-type').innerHTML = '<option value="">全部类型</option>' +
+      e.types.map((t) => `<option value="${esc(t.value)}">${esc(t.label)}</option>`).join('');
+    $('f-status').innerHTML = '<option value="">全部状态</option>' +
+      e.statuses.map((s) => `<option value="${esc(s.value)}">${esc(s.label)}</option>`).join('') +
+      '<option value="none">未标记</option>';
+    const sortNames = {
+      created_at: '加入时间', updated_at: '更新时间', year: '年份',
+      title: '标题', type: '类型', my_rating: '我的评分'
+    };
+    $('f-sort').innerHTML = e.sorts.map((s) =>
+      `<option value="${esc(s.value)}">${esc(sortNames[s.value] || s.value)}</option>`).join('');
+  }
+
+  /* ------------------------------------------------------------ 数据加载 */
+  async function loadLists() {
+    const d = await api('lists');
+    state.lists = d.lists;
+    renderLists();
+  }
+  async function loadTags() {
+    const d = await api('tags');
+    state.tags = d.tags;
+    const keep = state.filters.tag;
+    $('f-tag').innerHTML = '<option value="">全部标签</option>' +
+      d.tags.map((t) => `<option value="${esc(t.tag)}">${esc(t.tag)} (${t.count})</option>`).join('');
+    $('f-tag').value = keep;
+  }
+  async function loadItems() {
+    const p = new URLSearchParams();
+    const f = state.filters;
+    if (state.activeListId) p.set('listId', state.activeListId);
+    if (f.q) p.set('q', f.q);
+    if (f.type) p.set('type', f.type);
+    if (f.tag) p.set('tag', f.tag);
+    if (f.status) p.set('status', f.status);
+    if (f.yearFrom) p.set('yearFrom', f.yearFrom);
+    if (f.yearTo) p.set('yearTo', f.yearTo);
+    p.set('sort', f.sort); p.set('order', f.order);
+    p.set('page', String(state.page)); p.set('pageSize', String(state.pageSize));
+    const d = await api('items?' + p.toString());
+    state.items = d.items; state.my = d.my || {}; state.total = d.total;
+    renderBanner(); renderItems(); renderPager();
+  }
+  async function refreshAll() { await Promise.all([loadLists(), loadTags()]); await loadItems(); }
+
+  /* ------------------------------------------------------------ 渲染 */
+  function renderLists() {
+    const nav = $('list-nav');
+    if (!state.lists.length) { nav.innerHTML = '<p class="muted" style="padding:8px">还没有片单，点「＋ 新建」创建。</p>'; return; }
+    nav.innerHTML = state.lists.map((l) => {
+      const canManage = state.boot.member.role === 'admin' || l.owner_id === state.boot.member.id;
+      return '<div class="list-nav-item' + (state.activeListId === l.id ? ' is-active' : '') + '">' +
+        '<button class="ln-title" data-action="list-select" data-id="' + esc(l.id) + '" style="border:0;background:transparent;padding:0;width:100%;text-align:left">' +
+        '<span>' + esc(l.title) + '</span><span class="badge">' + l.item_count + '</span></button>' +
+        '<span class="ln-meta"><span class="badge ' + (l.visibility === 'shared' ? 'badge-shared' : 'badge-private') + '">' +
+        (l.visibility === 'shared' ? '共享' : '私有') + '</span> · ' + esc(l.owner_name) + ' · 我的权限 ' + esc(l.my_role || '家庭成员') + '</span>' +
+        (canManage ? '<span class="ln-actions">' +
+          '<button data-action="list-edit" data-id="' + esc(l.id) + '">编辑</button>' +
+          '<button data-action="list-collab" data-id="' + esc(l.id) + '">协作者</button>' +
+          '<button data-action="list-delete" data-id="' + esc(l.id) + '">删除</button></span>' : '') +
+        '</div>';
+    }).join('');
+  }
+
+  function renderBanner() {
+    const el = $('list-banner');
+    const l = state.lists.find((x) => x.id === state.activeListId);
+    if (!l) { el.classList.add('is-hidden'); return; }
+    el.classList.remove('is-hidden');
+    el.innerHTML = '<div><h2>' + esc(l.title) + ' <span class="badge ' +
+      (l.visibility === 'shared' ? 'badge-shared' : 'badge-private') + '">' +
+      (l.visibility === 'shared' ? '家庭共享' : '仅自己') + '</span></h2><p>' + esc(l.description || '暂无描述') +
+      ' · 创建者 ' + esc(l.owner_name) + ' · 我的权限 ' + esc(l.my_role || '家庭成员') + '</p></div>' +
+      '<button class="btn btn-primary btn-sm" data-action="item-new">＋ 添加条目</button>';
+  }
+
+  function itemCard(it) {
+    const mine = state.my[it.id];
+    const st = mine ? mine.status : 'none';
+    const stLabel = st === 'want' ? '待看' : st === 'watched' ? '已看' : '未标记';
+    const cover = safeUrl(it.cover_url);
+    const typeLabel = labelOf(state.boot.enums.types, it.type);
+    const links = (it.reference_links || []).map((r) => {
+      const u = safeUrl(r.url);
+      return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(r.label || '资料') + '</a>' : '';
+    }).join('');
+    return '<article class="item-card">' +
+      '<div class="cover-wrap">' +
+      (cover ? '<img class="cover" src="' + esc(cover) + '" alt="' + esc(it.title) + ' 封面" loading="lazy">' : '') +
+      '<div class="cover-fallback">' + esc(String(it.title).slice(0, 2)) + '</div>' +
+      '<span class="type-badge">' + esc(typeLabel) + '</span>' +
+      '</div>' +
+      '<div class="item-body">' +
+      '<h3 class="item-title">' + esc(it.title) + '</h3>' +
+      (it.original_title && it.original_title !== it.title ? '<p class="item-original">' + esc(it.original_title) + '</p>' : '') +
+      '<div class="item-meta">' + esc(it.year || '年份未填') + ' · ' + esc(it.region || '地区未填') + ' · ' + esc(it.director || '导演未填') + '</div>' +
+      '<p class="item-synopsis">' + esc(it.synopsis || '暂无简介') + '</p>' +
+      '<div class="tags">' + (it.tags || []).map((t) => '<span class="tag">' + esc(t) + '</span>').join('') + '</div>' +
+      (links ? '<div class="link-list">' + links + '</div>' : '') +
+      '<div class="my-line"><span class="status-pill status-' + st + '">' + stLabel + '</span>' +
+      (mine && mine.rating ? '<span class="rating">★ ' + mine.rating + '/10</span>' : '') +
+      (mine && mine.review ? '<span class="muted">已写影评</span>' : '') + '</div>' +
+      '<div class="item-actions">' +
+      '<button data-action="item-detail" data-id="' + esc(it.id) + '">详情</button>' +
+      '<button data-action="item-my" data-id="' + esc(it.id) + '">状态 / 影评</button>' +
+      '<button data-action="item-edit" data-id="' + esc(it.id) + '">编辑</button>' +
+      '<button data-action="item-delete" data-id="' + esc(it.id) + '">删除</button>' +
+      '</div></div></article>';
+  }
+
+  function renderItems() {
+    const grid = $('items-grid');
+    $('result-count').textContent = '共 ' + state.total + ' 条';
+    if (!state.items.length) {
+      grid.innerHTML = '<div class="empty"><p>没有符合条件的条目。</p><p class="muted">可以新建片单、添加条目，或点「重置」清除筛选。</p></div>';
+      return;
+    }
+    grid.innerHTML = state.items.map(itemCard).join('');
+    grid.querySelectorAll('img.cover').forEach((img) => {
+      img.addEventListener('error', () => img.classList.add('broken'), { once: true });
+    });
+  }
+
+  function renderPager() {
+    const pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+    $('pager').innerHTML = pages <= 1 ? '' :
+      '<button class="btn btn-sm" data-action="page-prev"' + (state.page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+      '<span>第 ' + state.page + ' / ' + pages + ' 页</span>' +
+      '<button class="btn btn-sm" data-action="page-next"' + (state.page >= pages ? ' disabled' : '') + '>下一页</button>';
+  }
+
+  /* ------------------------------------------------------------ 表单构造 */
+  function listForm(l) {
+    l = l || {};
+    return '<label>片单名称 *</label><input name="title" required maxlength="80" value="' + esc(l.title || '') + '">' +
+      '<label>描述</label><textarea name="description" maxlength="500">' + esc(l.description || '') + '</textarea>' +
+      '<label>可见性 *</label><select name="visibility">' +
+      '<option value="shared"' + (l.visibility !== 'private' ? ' selected' : '') + '>家庭共享（所有成员可见）</option>' +
+      '<option value="private"' + (l.visibility === 'private' ? ' selected' : '') + '>仅自己 + 被邀请的协作者</option>' +
+      '</select>' + dialogErr();
+  }
+
+  function itemForm(it) {
+    it = it || {};
+    const types = state.boot.enums.types.map((t) =>
+      '<option value="' + esc(t.value) + '"' + (it.type === t.value ? ' selected' : '') + '>' + esc(t.label) + '</option>').join('');
+    const lists = state.lists.map((l) =>
+      '<option value="' + esc(l.id) + '"' + ((it.list_id || state.activeListId) === l.id ? ' selected' : '') + '>' + esc(l.title) + '</option>').join('');
+    const links = (it.reference_links || []).map((r) => (r.label || '') + ' | ' + (r.url || '')).join('\n');
+    return '<div class="form-row"><div><label>标题 *</label><input name="title" required maxlength="120" value="' + esc(it.title || '') + '"></div>' +
+      '<div><label>原名 / 外文名</label><input name="original_title" maxlength="120" value="' + esc(it.original_title || '') + '"></div></div>' +
+      '<div class="form-row"><div><label>类型 *</label><select name="type">' + types + '</select></div>' +
+      '<div><label>年份</label><input name="year" type="number" min="1888" max="' + state.boot.enums.yearMax + '" value="' + esc(it.year || '') + '"></div></div>' +
+      '<div class="form-row"><div><label>导演 / 主创</label><input name="director" maxlength="120" value="' + esc(it.director || '') + '"></div>' +
+      '<div><label>地区</label><input name="region" maxlength="60" value="' + esc(it.region || '') + '"></div></div>' +
+      '<label>所属片单 *</label><select name="listId"' + (it.id ? ' disabled' : '') + '>' + lists + '</select>' +
+      '<label>演员（逗号分隔，最多 30 项）</label><input name="cast" value="' + esc((it.cast || []).join('，')) + '">' +
+      '<label>标签（逗号分隔，最多 20 项）</label><input name="tags" value="' + esc((it.tags || []).join('，')) + '">' +
+      '<label>简介</label><textarea name="synopsis" maxlength="2000">' + esc(it.synopsis || '') + '</textarea>' +
+      '<label>封面链接（http(s) 或 / 开头路径，服务端不会抓取）</label><input name="cover_url" value="' + esc(it.cover_url || '') + '">' +
+      '<label>资料链接（每行一条：<code>标签 | https://...</code>）</label><textarea name="reference_links">' + esc(links) + '</textarea>' +
+      dialogErr();
+  }
+
+  function parseItemForm(fd, isEdit) {
+    const split = (s) => String(s || '').split(/[,，;；\n]/).map((x) => x.trim()).filter(Boolean);
+    const links = String(fd.get('reference_links') || '').split('\n').map((line) => {
+      const idx = line.indexOf('|');
+      if (idx < 0) return null;
+      return { label: line.slice(0, idx).trim(), url: line.slice(idx + 1).trim() };
+    }).filter((x) => x && x.url);
+    const body = {
+      title: String(fd.get('title') || '').trim(),
+      original_title: String(fd.get('original_title') || '').trim(),
+      type: String(fd.get('type') || ''),
+      year: String(fd.get('year') || '').trim(),
+      director: String(fd.get('director') || '').trim(),
+      region: String(fd.get('region') || '').trim(),
+      cast: split(fd.get('cast')),
+      tags: split(fd.get('tags')),
+      synopsis: String(fd.get('synopsis') || '').trim(),
+      cover_url: String(fd.get('cover_url') || '').trim(),
+      reference_links: links
+    };
+    if (!isEdit) body.listId = String(fd.get('listId') || '');
+    return body;
+  }
+
+  /* ------------------------------------------------------------ 详情 / 影评 */
+  async function showItemDetail(id) {
+    const d = await api('items/' + encodeURIComponent(id));
+    const it = d.item, mine = d.my, s = d.family_stats;
+    const links = (it.reference_links || []).map((r) => {
+      const u = safeUrl(r.url);
+      return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(r.label || '资料') + '</a>' : '';
+    }).join('') || '<span class="muted">无</span>';
+    openDialog({
+      title: it.title, wide: true,
+      body: '<div class="form-row"><div>' +
+        '<p><b>原名：</b>' + esc(it.original_title || '—') + '</p>' +
+        '<p><b>类型：</b>' + esc(labelOf(state.boot.enums.types, it.type)) + '</p>' +
+        '<p><b>年份：</b>' + esc(it.year || '—') + '</p>' +
+        '<p><b>地区：</b>' + esc(it.region || '—') + '</p>' +
+        '<p><b>导演/主创：</b>' + esc(it.director || '—') + '</p>' +
+        '<p><b>演员：</b>' + esc((it.cast || []).join('、') || '—') + '</p>' +
+        '<p><b>标签：</b>' + esc((it.tags || []).join('、') || '—') + '</p>' +
+        '</div><div>' +
+        '<p><b>所属片单：</b>' + esc(it.list_title || '—') + '</p>' +
+        '<p><b>录入者：</b>' + esc(it.created_by_name || '—') + '</p>' +
+        '<p><b>录入时间：</b>' + esc(fmtTime(it.created_at)) + '</p>' +
+        '<p><b>更新时间：</b>' + esc(fmtTime(it.updated_at)) + '</p>' +
+        '<p><b>封面链接：</b><span class="muted">' + esc(it.cover_url || '—') + '</span></p>' +
+        '<p><b>资料链接：</b></p><div class="link-list">' + links + '</div>' +
+        '</div></div>' +
+        '<p><b>简介：</b><br>' + esc(it.synopsis || '暂无') + '</p><hr class="hr">' +
+        '<h4>我的记录（仅本人可见）</h4>' +
+        (mine ? '<p>状态：<b>' + esc(labelOf(state.boot.enums.statuses, mine.status)) + '</b>' +
+          (mine.rating ? ' · 评分 <b>' + mine.rating + '/10</b>' : '') + '</p>' +
+          '<p>影评：' + esc(mine.review || '（未写）') + '</p>' +
+          '<p class="muted">首次记录 ' + esc(fmtTime(mine.created_at)) + ' · 最近编辑 ' + esc(fmtTime(mine.updated_at)) + '</p>'
+          : '<p class="muted">尚未标记。</p>') +
+        '<hr class="hr"><h4>家庭聚合（不含成员归属）</h4>' +
+        '<p class="muted">待看 ' + s.want + ' 人 · 已看 ' + s.watched + ' 人 · ' +
+        s.rated_count + ' 人评分 · 平均分 ' + (s.average_rating === null ? '—' : s.average_rating) + '</p>'
+    });
+  }
+
+  async function showMyDialog(id) {
+    const d = await api('items/' + encodeURIComponent(id) + '/my');
+    const r = d.record || {};
+    openDialog({
+      title: '我的状态 / 评分 / 影评',
+      submitText: '保存',
+      body: '<p class="muted">只有你自己能看到和修改这条记录；记录时间由服务端保留。</p>' +
+        '<label>状态 *</label><select name="status">' +
+        '<option value="want"' + (r.status !== 'watched' ? ' selected' : '') + '>待看</option>' +
+        '<option value="watched"' + (r.status === 'watched' ? ' selected' : '') + '>已看</option></select>' +
+        '<label>评分（1–10，留空表示不评分）</label><input name="rating" type="number" min="1" max="10" value="' + esc(r.rating || '') + '">' +
+        '<label>影评（最多 2000 字）</label><textarea name="review" maxlength="2000">' + esc(r.review || '') + '</textarea>' +
+        (r.created_at ? '<p class="muted">首次记录：' + esc(fmtTime(r.created_at)) + ' · 最近编辑：' + esc(fmtTime(r.updated_at)) + '</p>' : '') +
+        dialogErr(),
+      extra: '<button type="button" class="btn btn-danger" data-action="my-clear" data-id="' + esc(id) + '">清除记录</button>',
+      onSubmit: async (fd, close) => {
+        await api('items/' + encodeURIComponent(id) + '/my', {
+          method: 'PUT',
+          body: {
+            status: String(fd.get('status') || 'want'),
+            rating: String(fd.get('rating') || '').trim(),
+            review: String(fd.get('review') || '')
+          }
+        });
+        close(); toast('已保存我的记录'); await loadItems();
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------ 协作者 / 成员 */
+  async function showCollaborators(listId) {
+    const d = await api('lists/' + encodeURIComponent(listId) + '/collaborators');
+    const roles = state.boot.enums.collaboratorRoles;
+    const others = state.boot.members.filter((m) => m.id !== state.boot.member.id);
+    const existing = d.collaborators;
+    const rows = existing.length ? existing.map((c) =>
+      '<tr><td>' + esc(c.member ? c.member.display_name : c.member_id) + '</td>' +
+      '<td>' + esc(labelOf(roles, c.role)) + '</td>' +
+      '<td><button type="button" class="btn btn-sm btn-danger" data-action="collab-remove" data-list="' + esc(listId) + '" data-member="' + esc(c.member_id) + '">移除</button></td></tr>').join('')
+      : '<tr><td colspan="3" class="muted">还没有邀请协作者。共享片单默认所有家庭成员可读。</td></tr>';
+    openDialog({
+      title: '协作者管理', wide: true,
+      body: '<table class="table"><thead><tr><th>成员</th><th>角色</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        '<hr class="hr"><h4>添加 / 修改协作者</h4>' +
+        '<div class="form-row"><div><label>成员</label><select name="memberId">' +
+        others.map((m) => '<option value="' + esc(m.id) + '">' + esc(m.display_name) + '（' + esc(m.username) + '）</option>').join('') +
+        '</select></div><div><label>角色</label><select name="role">' +
+        roles.map((r) => '<option value="' + esc(r.value) + '">' + esc(r.label) + '</option>').join('') +
+        '</select></div></div>' + dialogErr(),
+      submitText: '保存协作者',
+      onSubmit: async (fd, close) => {
+        const memberId = String(fd.get('memberId') || '');
+        await api('lists/' + encodeURIComponent(listId) + '/collaborators/' + encodeURIComponent(memberId), {
+          method: 'PUT', body: { role: String(fd.get('role') || 'viewer') }
+        });
+        close(); toast('协作者已保存'); await loadLists();
+      }
+    });
+  }
+
+  async function showMembers() {
+    const d = await api('members');
+    openDialog({
+      title: '家庭成员管理', wide: true,
+      body: '<table class="table"><thead><tr><th>用户名</th><th>展示名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+        d.members.map((m) => '<tr><td>' + esc(m.username) + '</td><td>' + esc(m.display_name) + '</td>' +
+          '<td>' + esc(labelOf(state.boot.enums.memberRoles, m.role)) + '</td>' +
+          '<td>' + (m.disabled ? '<span class="badge">已停用</span>' : '<span class="badge badge-shared">正常</span>') + '</td>' +
+          '<td><button type="button" class="btn btn-sm" data-action="member-role" data-id="' + esc(m.id) + '" data-role="' + esc(m.role) + '">切换角色</button> ' +
+          '<button type="button" class="btn btn-sm" data-action="member-toggle" data-id="' + esc(m.id) + '" data-disabled="' + (m.disabled ? '1' : '0') + '">' +
+          (m.disabled ? '启用' : '停用') + '</button></td></tr>').join('') +
+        '</tbody></table><hr class="hr"><h4>新增成员</h4>' +
+        '<div class="form-row"><div><label>用户名 *</label><input name="username" required maxlength="32" placeholder="3–32 位字母数字 _ . -"></div>' +
+        '<div><label>展示名 *</label><input name="display_name" required maxlength="40"></div></div>' +
+        '<div class="form-row"><div><label>初始密码 *（≥8 位）</label><input name="password" type="password" required minlength="8"></div>' +
+        '<div><label>角色</label><select name="role"><option value="member">普通成员</option><option value="admin">家庭管理员</option></select></div></div>' +
+        dialogErr(),
+      submitText: '新增成员',
+      onSubmit: async (fd, close) => {
+        await api('members', {
+          method: 'POST', body: {
+            username: String(fd.get('username') || '').trim(),
+            display_name: String(fd.get('display_name') || '').trim(),
+            password: String(fd.get('password') || ''),
+            role: String(fd.get('role') || 'member')
+          }
+        });
+        close(); toast('成员已创建'); await boot();
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------ 关于页面 */
+  function showAbout() {
+    const links = state.boot.links || {};
+    const repoCell = (url) => url
+      ? '<a href="' + esc(safeUrl(url)) + '" target="_blank" rel="noopener noreferrer">' + esc(url) + '</a>'
+      : '<span class="muted">待用户提供（见 README「关于与仓库地址」，绝不臆造仓库 URL）</span>';
+    openDialog({
+      title: '关于片单', wide: true,
+      body: '<p><b>片单</b> v' + esc(state.boot.version) + ' · ' + esc(state.boot.mode === 'gateway' ? 'fnOS 统一网关形态' : '独立 Docker 形态') + '</p>' +
+        '<p>用于收藏和管理电影、剧集、纪录片、动画等影视资源的<b>元数据</b>：标题、类型、年份、导演/演员、简介、封面链接、资料链接、标签。' +
+        '项目<b>不上传、不存储、不播放</b>任何 mp4/mp3 真实媒体文件；封面与资料链接只是 URL 字符串，服务端从不抓取。</p>' +
+        '<hr class="hr"><h4>功能</h4><ul>' +
+        '<li>片单创建 / 编辑 / 删除，私有片单与家庭共享片单、协作者角色（只读 / 可编辑）</li>' +
+        '<li>影视条目增删改查，按类型 / 年份 / 标签 / 我的状态筛选与排序</li>' +
+        '<li>家庭成员账号与基础权限控制；个人「待看 / 已看」、评分、影评严格按成员隔离，保留所属用户与记录时间</li>' +
+        '<li>服务端基础数据校验（字段长度、枚举、年份范围、URL scheme 白名单、评分范围）</li>' +
+        '</ul><hr class="hr"><h4>关于与仓库地址</h4>' +
+        '<table class="table"><thead><tr><th>项目</th><th>用途</th><th>地址</th></tr></thead><tbody>' +
+        '<tr><td>官网</td><td>项目对外主页</td><td><a href="' + esc(safeUrl(links.SITE_URL)) + '" target="_blank" rel="noopener noreferrer">' + esc(links.SITE_URL) + '</a></td></tr>' +
+        '<tr><td>Gitee 仓库</td><td>主远端（origin）</td><td>' + repoCell(links.GITEE_URL) + '</td></tr>' +
+        '<tr><td>GitCode 仓库</td><td>镜像远端（mirror）</td><td>' + repoCell(links.GITCODE_URL) + '</td></tr>' +
+        '</tbody></table>' +
+        '<p class="muted">设计依据见仓库内 <code>docs/RESEARCH.md</code>，字段与权限见 <code>DESIGN.md</code>。</p>'
+    });
+  }
+
+  /* ------------------------------------------------------------ 事件委托 */
+  document.addEventListener('click', async (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const a = el.dataset.action;
+    const id = el.dataset.id;
+    try {
+      switch (a) {
+        case 'dialog-close': { const r = $('dialog-root'); r.innerHTML = ''; break; }
+        case 'about': showAbout(); break;
+        case 'logout':
+          await api('auth/logout', { method: 'POST', body: {} });
+          localStorage.removeItem(TOKEN_KEY); state.token = ''; await boot(); break;
+        case 'password':
+          openDialog({
+            title: '修改密码', submitText: '修改',
+            body: '<label>原密码</label><input name="old_password" type="password" required>' +
+              '<label>新密码（≥8 位）</label><input name="new_password" type="password" required minlength="8">' + dialogErr(),
+            onSubmit: async (fd, close) => {
+              await api('auth/password', { method: 'POST', body: {
+                old_password: String(fd.get('old_password') || ''), new_password: String(fd.get('new_password') || '')
+              } });
+              close(); localStorage.removeItem(TOKEN_KEY); state.token = '';
+              toast('密码已修改，请重新登录'); await boot();
+            }
+          }); break;
+        case 'members': showMembers(); break;
+        case 'member-role':
+          await api('members/' + encodeURIComponent(id), {
+            method: 'PATCH', body: { role: el.dataset.role === 'admin' ? 'member' : 'admin' }
+          });
+          $('dialog-root').innerHTML = ''; toast('角色已更新'); await showMembers(); break;
+        case 'member-toggle':
+          await api('members/' + encodeURIComponent(id), {
+            method: 'PATCH', body: { disabled: el.dataset.disabled !== '1' }
+          });
+          $('dialog-root').innerHTML = ''; toast('状态已更新'); await showMembers(); break;
+
+        case 'list-all': state.activeListId = ''; state.page = 1; await loadItems(); renderLists(); break;
+        case 'list-select': state.activeListId = id; state.page = 1; await loadItems(); renderLists(); break;
+        case 'list-new':
+          openDialog({
+            title: '新建片单', submitText: '创建', body: listForm(null),
+            onSubmit: async (fd, close) => {
+              const d = await api('lists', { method: 'POST', body: {
+                title: String(fd.get('title') || '').trim(),
+                description: String(fd.get('description') || ''),
+                visibility: String(fd.get('visibility') || 'shared')
+              } });
+              close(); state.activeListId = d.list.id; state.page = 1;
+              toast('片单已创建'); await refreshAll();
+            }
+          }); break;
+        case 'list-edit': {
+          const l = state.lists.find((x) => x.id === id);
+          openDialog({
+            title: '编辑片单', submitText: '保存', body: listForm(l),
+            extra: '<button type="button" class="btn btn-danger" data-action="list-delete" data-id="' + esc(id) + '">删除片单</button>',
+            onSubmit: async (fd, close) => {
+              await api('lists/' + encodeURIComponent(id), { method: 'PATCH', body: {
+                title: String(fd.get('title') || '').trim(),
+                description: String(fd.get('description') || ''),
+                visibility: String(fd.get('visibility') || 'shared')
+              } });
+              close(); toast('片单已保存'); await refreshAll();
+            }
+          }); break;
+        }
+        case 'list-delete': {
+          const l = state.lists.find((x) => x.id === id);
+          if (!window.confirm('删除片单「' + (l ? l.title : id) + '」会同时删除其中所有条目及个人记录，且不可恢复。确定吗？')) break;
+          await api('lists/' + encodeURIComponent(id), { method: 'DELETE' });
+          $('dialog-root').innerHTML = '';
+          if (state.activeListId === id) state.activeListId = '';
+          toast('片单已删除'); await refreshAll(); break;
+        }
+        case 'list-collab': showCollaborators(id); break;
+        case 'collab-remove':
+          await api('lists/' + encodeURIComponent(el.dataset.list) + '/collaborators/' + encodeURIComponent(el.dataset.member), { method: 'DELETE' });
+          $('dialog-root').innerHTML = ''; toast('已移除协作者'); await showCollaborators(el.dataset.list); break;
+
+        case 'item-new':
+          if (!state.lists.length) { toast('请先创建一个片单', true); break; }
+          openDialog({
+            title: '添加影视条目', wide: true, submitText: '创建', body: itemForm(null),
+            onSubmit: async (fd, close) => {
+              await api('items', { method: 'POST', body: parseItemForm(fd, false) });
+              close(); toast('条目已添加'); await refreshAll();
+            }
+          }); break;
+        case 'item-edit': {
+          const d0 = await api('items/' + encodeURIComponent(id));
+          openDialog({
+            title: '编辑影视条目', wide: true, submitText: '保存', body: itemForm(d0.item),
+            onSubmit: async (fd, close) => {
+              await api('items/' + encodeURIComponent(id), { method: 'PATCH', body: parseItemForm(fd, true) });
+              close(); toast('条目已保存'); await refreshAll();
+            }
+          }); break;
+        }
+        case 'item-delete': {
+          const d0 = await api('items/' + encodeURIComponent(id));
+          if (!window.confirm('删除条目「' + d0.item.title + '」及其所有成员的个人记录，且不可恢复。确定吗？')) break;
+          await api('items/' + encodeURIComponent(id), { method: 'DELETE' });
+          toast('条目已删除'); await refreshAll(); break;
+        }
+        case 'item-detail': showItemDetail(id); break;
+        case 'item-my': showMyDialog(id); break;
+        case 'my-clear':
+          await api('items/' + encodeURIComponent(id) + '/my', { method: 'DELETE' });
+          $('dialog-root').innerHTML = ''; toast('已清除我的记录'); await loadItems(); break;
+
+        case 'filter-reset':
+          state.filters = { q: '', type: '', tag: '', status: '', yearFrom: '', yearTo: '', sort: 'created_at', order: 'desc' };
+          $('f-q').value = ''; $('f-type').value = ''; $('f-tag').value = '';
+          $('f-status').value = ''; $('f-year-from').value = ''; $('f-year-to').value = '';
+          $('f-sort').value = 'created_at'; $('f-order').value = 'desc';
+          state.page = 1; await loadItems(); break;
+        case 'page-prev': if (state.page > 1) { state.page--; await loadItems(); } break;
+        case 'page-next': state.page++; await loadItems(); break;
+        default: break;
+      }
+    } catch (err) { toast(errText(err), true); }
+  });
+
+  /* 筛选控件 → 状态 */
+  ['f-q', 'f-type', 'f-tag', 'f-status', 'f-year-from', 'f-year-to', 'f-sort', 'f-order'].forEach((domId) => {
+    const key = { 'f-q': 'q', 'f-type': 'type', 'f-tag': 'tag', 'f-status': 'status',
+      'f-year-from': 'yearFrom', 'f-year-to': 'yearTo', 'f-sort': 'sort', 'f-order': 'order' }[domId];
+    const el = $(domId);
+    const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      state.filters[key] = el.value;
+      state.page = 1;
+      loadItems().catch((e) => toast(errText(e), true));
+    });
+  });
+
+  $('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('login-error').textContent = '';
+    try {
+      const d = await api('auth/login', { method: 'POST', body: {
+        username: $('login-username').value.trim(), password: $('login-password').value
+      } });
+      localStorage.setItem(TOKEN_KEY, d.token);
+      $('login-password').value = '';
+      await boot();
+    } catch (err) { $('login-error').textContent = errText(err); }
+  });
+
+  boot();
+})();

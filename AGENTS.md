@@ -1,0 +1,49 @@
+# AGENTS.md · kwinklineup（片单）项目约定
+
+> 项目群统一规则（元铁律 / 默认授权 / 真机验证 / Git 双远端 / 产物留档）见
+> `E:\Project\FN\AGENTS.md`，与本文件冲突时**以项目群规则为准**。
+> 本文件只记录本项目特有、且不会影响用户可观测行为的约定。
+
+## 1. 项目边界（不可越界）
+
+- **只维护元数据**：标题、类型、年份、导演/演员、简介、封面链接、资料链接、标签。
+- **禁止**上传、存储、抓取、播放任何 mp4/mp3 等真实媒体文件；封面/资料链接只是 URL 字符串。
+- 不接 TMDB / Trakt / IMDb 等外部 API，不做日历、通知、导入导出、播放进度同步。
+  （依据 `docs/RESEARCH.md` §8 的取舍表。）
+
+## 2. 技术约束
+
+- 后端 `kwinklineup/app/server/*.js` 只用 Node 内置模块，**零 npm 依赖**。
+  引入任何依赖/技术栈属于「功能方案抉择」，必须先问用户。
+- 数据存 `DATA_DIR/lineup.json`，单进程原子写；损坏时拒绝启动，绝不静默重置。
+- 前端无构建步骤，`app/www/` 即产物；`<base href>` 由服务端注入，页内 API 一律相对路径。
+- 网关身份 `X-Trim-*` 只在 `GATEWAY_PREFIX` 已设置（Unix Socket 形态）时才可信；
+  独立 Docker 的 TCP 入口必须完全忽略这些头，只认 Bearer。
+
+## 3. 版本与产物
+
+- 版本唯一事实来源 = `kwinklineup/manifest` 的 `version`；由 `scripts/build-fpk.js` 递增，
+  `scripts/sync-version.mjs` 同步到 `version.js` / 三份 compose / `package.json` / README。
+  禁止手改版本号、禁止复用旧版本。
+- `.fpk` 唯一落点 = 仓库根 `releases/`，命名 `<appname>_<version>_<platform>_<YYYYMMDD>[_n].fpk`。
+- `npm run build:fpk` 会依次跑：版本递增 → 版本同步 → 编码统一 → **阻断式结构门禁**
+  → fnpack → 归档 → **产物字节级修补 + 回读自检** → build-log。
+- 官方扩展门禁 `python scripts/check_fpk_package.py kwinklineup` 单独运行；
+  它包含「关于与仓库地址」检查，需要用户提供本项目专属 Gitee/GitCode 地址。
+
+## 4. 仓库地址（待用户提供）
+
+按项目群铁律，**绝不臆造、绝不跨项目复用仓库 URL**。用户给出地址后运行：
+
+```bash
+node scripts/set-repo-urls.mjs --gitee <Gitee URL> --gitcode <GitCode URL>
+```
+
+该命令同步 README「关于与仓库地址」表格、`app/server/repo-links.js`（应用关于页）与
+git 双远端；**不执行 push**。在用户提供之前，README 与关于页如实显示「待用户提供」。
+
+## 5. 验证分工
+
+- 我（开发侧）负责：单测、API 冒烟（含负向断言）、协议级冒烟、浏览器 E2E、打包门禁。
+- 真机（fnOS 装机、启停、桌面打开、局域网 IP 访问）由客户执行，
+  逐项清单见 `docs/VERIFICATION.md`。禁止把「本地测过了」当作真机通过。

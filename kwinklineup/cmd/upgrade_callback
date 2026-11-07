@@ -1,0 +1,4 @@
+#!/bin/bash
+# cmd/upgrade_callback —— 升级后执行：compose 带版本化 image 标签，由框架 up -d --build 重建容器。
+# 生命周期脚本可能被重复执行（安装/升级/配置重跑），本脚本保持幂等。
+exit 0
