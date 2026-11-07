@@ -1,0 +1,20 @@
+[
+  {
+    "ts": "2026-11-07T15:59:53.903711+00:00",
+    "appname": "kwinklineup",
+    "version": "1.0.1",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.1_all_20261107.fpk",
+    "commit": "95dbf05",
+    "note": "首次构建；finalize-fpk.py 初版误判 fpk 两层布局导致自检失败，脚本修正后对本产物做字节级修补并回读校验通过。cmd/* 均为 0755。"
+  },
+  {
+    "ts": "2026-11-07T16:00:13.659Z",
+    "appname": "kwinklineup",
+    "version": "1.0.2",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.2_all_20261107.fpk",
+    "commit": "95dbf05",
+    "note": "修正 finalize-fpk.py 两层布局断言后重跑完整打包流水线"
+  }
+]
