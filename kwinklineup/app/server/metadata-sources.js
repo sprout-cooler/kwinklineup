@@ -1,0 +1,414 @@
+'use strict';
+/**
+ * metadata-sources.js —— 外部元数据适配器（零 npm 依赖，Node 22 内置 fetch）
+ *
+ * 设计要点：
+ *   · 所有外部请求只在服务端发起；前端 CSP connect-src 'self' 不允许直连外部。
+ *   · 每个协议实现 probe / search / enrich 三段，统一归一化成 items 模型字段。
+ *   · 错误信息绝不包含含密钥的 query（safeTarget 只输出 origin + pathname）。
+ *   · 归一化结果会按 validate.js 的长度/枚举/URL 约束裁剪，保证导入一定能通过校验。
+ *
+ * 字段依据（2026-11-09 本机 curl 实测响应体）：
+ *   · 豆瓣 subject_suggest  → [{id,title,year,img,url,episode,sub_title,type}]
+ *   · 豆瓣 rexxar v2 详情   → {id,title,original_title,year,genres[],directors[{name}],
+ *                              actors[{name}],intro,cover_url,rating{value},countries[],url,type}
+ *   · WMDB /api/v1/movie/search → {data:[{originalName,year,type,doubanId,imdbId,doubanRating,
+ *                              data:[{poster,name,genre,description,language}]}]}
+ *   · TVmaze /singlesearch/shows / /search/shows → {name,genres[],premiered,rating{average},
+ *                              image{medium},summary,url,externals{imdb},type}
+ *   · TMDB 按官方公开 API 字段实现；本机无凭证，联调需用户填 Key 后由「测试连接」验证
+ *     （如实标注：以下 tmdb 分支为按官方文档实现，未实测真实数据返回）。
+ */
+
+const { cleanText, safeUrl, TYPES, YEAR_MIN, YEAR_MAX } = require('./validate');
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
+const MAX_RESPONSE = 2 * 1024 * 1024;
+const MAX_RESULTS = 20;
+
+class SourceError extends Error {
+  constructor(message, status = null, detail = '') {
+    super(message);
+    this.name = 'SourceError';
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+function clip(s, n) { return cleanText(String(s === undefined || s === null ? '' : s)).slice(0, n); }
+function clipMulti(s, n) { return cleanText(String(s === undefined || s === null ? '' : s), true).slice(0, n); }
+function pickUrl(s) { const v = String(s || ''); return safeUrl(v, false) ? v : ''; }
+function numOrNull(v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; }
+function yearOf(v) {
+  const m = /^(\d{4})/.exec(String(v === undefined || v === null ? '' : v));
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= YEAR_MIN && n <= YEAR_MAX ? n : null;
+}
+function names(arr, max) {
+  if (!Array.isArray(arr)) return [];
+  return arr.slice(0, max).map((x) => clip(x && x.name ? x.name : x, 60)).filter(Boolean);
+}
+function splitGenres(s) {
+  return String(s || '').split(/[\/、,，|]/).map((x) => clip(x, 24)).filter(Boolean).slice(0, 20);
+}
+function stripHtml(s) {
+  return String(s || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ').trim();
+}
+
+function buildUrl(cfg, pathAndQuery, useDetail = false) {
+  const base = String((useDetail ? (cfg.detailBaseUrl || cfg.baseUrl) : cfg.baseUrl) || '').replace(/\/+$/, '');
+  if (!base) throw new SourceError('未配置接入地址，请先在数据源配置页填写');
+  if (!safeUrl(base, false)) throw new SourceError('接入地址只允许 http:// 或 https:// 开头');
+  try {
+    return new URL(base + (pathAndQuery.startsWith('/') ? pathAndQuery : '/' + pathAndQuery));
+  } catch (e) {
+    throw new SourceError('接入地址无法解析：' + e.message);
+  }
+}
+
+/** 只输出 origin + pathname，绝不把 api_key / token 带进日志或前端错误提示 */
+function safeTarget(url) {
+  try { const u = new URL(url.toString()); return u.origin + u.pathname; }
+  catch { return '(invalid url)'; }
+}
+
+function applyAuth(url, headers, cfg) {
+  if (cfg.authMode === 'api_key' && cfg.token) url.searchParams.set('api_key', cfg.token);
+  if (cfg.authMode === 'bearer' && cfg.token) headers['Authorization'] = 'Bearer ' + cfg.token;
+}
+
+function baseHeaders(cfg) {
+  const h = { 'Accept': 'application/json, text/plain, */*', 'User-Agent': UA };
+  if (cfg.protocol === 'douban') h['Referer'] = 'https://m.douban.com/';
+  return h;
+}
+
+function upstreamMessage(r, target) {
+  const j = r.json;
+  const upstream = j && (j.status_message || j.message || j.error || j.msg || j.code);
+  const tail = upstream
+    ? ' · 上游：' + clip(String(upstream), 200)
+    : (r.text ? ' · 响应片段：' + clip(String(r.text).replace(/<[^>]*>/g, ' '), 160) : '');
+  return `HTTP ${r.status}${tail} · ${target}`;
+}
+
+async function httpGet(url, headers, timeoutMs) {
+  const target = safeTarget(url);
+  let res;
+  try {
+    res = await fetch(url.toString(), {
+      method: 'GET', headers, redirect: 'follow',
+      signal: AbortSignal.timeout(Number(timeoutMs) || 8000)
+    });
+  } catch (e) {
+    const reason = e && e.name === 'TimeoutError' ? '请求超时' : (e && e.message ? e.message : '网络不可达');
+    throw new SourceError(`${reason} · ${target}`, null, reason);
+  }
+  let text = '';
+  try { text = await res.text(); }
+  catch (e) { throw new SourceError(`读取响应失败：${e.message} · ${target}`, res.status); }
+  if (text.length > MAX_RESPONSE) throw new SourceError(`响应超过 2 MiB，已中止 · ${target}`, res.status);
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* 上游返回 HTML 时保留片段用于提示 */ }
+  return { status: res.status, ok: res.ok, json, text: text.slice(0, 400), target };
+}
+
+function ensureOk(r) {
+  if (r.ok) return;
+  throw new SourceError(upstreamMessage(r, r.target), r.status, clip(r.text, 200));
+}
+
+/** 统一结果：外部源字段 → 应用内轻量结果 */
+function blankHit(sourceId) {
+  return {
+    externalId: '', title: '', originalTitle: '', year: null, type: 'other',
+    director: '', cast: [], synopsis: '', coverUrl: '', region: '', tags: [],
+    referenceLinks: [], rating: null, sourceUrl: '', source: sourceId,
+    hint: '', warning: ''
+  };
+}
+
+/* ------------------------------------------------------------------ 豆瓣 */
+
+function doubanType(d, genres) {
+  const g = genres.join(' ');
+  if (/纪录片/.test(g)) return 'documentary';
+  if (/动画|动漫/.test(g)) return 'animation';
+  if (/真人秀|脱口秀|综艺|选秀|竞技|访谈/.test(g)) return 'other';
+  if (d && d.type === 'tv') return 'series';
+  if (d && d.type === 'movie') return 'movie';
+  return 'other';
+}
+
+function normalizeDoubanSuggest(cfg, rows) {
+  return (Array.isArray(rows) ? rows : []).slice(0, MAX_RESULTS).map((x) => {
+    const h = blankHit(cfg.id);
+    const id = String(x && x.id ? x.id : '');
+    h.externalId = id;
+    h.title = clip(x && x.title, 120);
+    h.originalTitle = clip(x && x.sub_title && x.sub_title !== x.title ? x.sub_title : '', 120);
+    h.year = yearOf(x && x.year);
+    h.coverUrl = pickUrl(x && x.img);
+    h.sourceUrl = id ? `https://movie.douban.com/subject/${encodeURIComponent(id)}/` : '';
+    h.referenceLinks = h.sourceUrl ? [{ label: '豆瓣条目', url: h.sourceUrl }] : [];
+    // subject_suggest 的 type 对综艺也返回 movie（实测），用 episode 作剧集 hint，详情再定类型
+    h.hint = x && x.episode ? 'tv' : 'movie';
+    return h;
+  }).filter((h) => h.externalId && h.title);
+}
+
+function normalizeDoubanDetail(hit, d) {
+  const genres = Array.isArray(d.genres) ? d.genres.map((g) => clip(g, 24)).filter(Boolean) : [];
+  const out = { ...hit };
+  out.title = clip(d.title || hit.title, 120);
+  out.originalTitle = clip(d.original_title, 120);
+  out.year = yearOf(d.year) === null ? hit.year : yearOf(d.year);
+  out.type = doubanType(d, genres);
+  out.director = names(d.directors, 3).join(' / ').slice(0, 120);
+  out.cast = names(d.actors, 30);
+  out.synopsis = clipMulti(d.intro, 2000);
+  out.coverUrl = pickUrl(d.cover_url || (d.pic && d.pic.large) || hit.coverUrl);
+  out.region = clip((Array.isArray(d.countries) ? d.countries : []).join(' / '), 60);
+  out.tags = genres.slice(0, 20);
+  out.rating = numOrNull(d.rating && d.rating.value);
+  const url = pickUrl(d.url || hit.sourceUrl);
+  out.sourceUrl = url;
+  out.referenceLinks = url ? [{ label: '豆瓣条目', url }] : hit.referenceLinks;
+  return out;
+}
+
+const douban = {
+  async probe(cfg) {
+    const u = buildUrl(cfg, '/j/subject_suggest?q=' + encodeURIComponent('肖申克的救赎'));
+    const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+    ensureOk(r);
+    if (!Array.isArray(r.json)) throw new SourceError(`返回结构不是条目数组 · ${r.target}`, r.status, clip(r.text, 160));
+    return { status: r.status, sample: r.json[0] && r.json[0].title ? String(r.json[0].title).slice(0, 120) : '接口可达（本次无匹配）' };
+  },
+  async search(cfg, q) {
+    const u = buildUrl(cfg, '/j/subject_suggest?q=' + encodeURIComponent(q));
+    const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+    ensureOk(r);
+    return normalizeDoubanSuggest(cfg, r.json);
+  },
+  async enrich(cfg, hit) {
+    // 搜索与详情分属不同域名（本机实测 m/j 返回 404、movie/rexxar 返回 HTML），故 detailBaseUrl 可独立配置
+    const kinds = hit.hint === 'tv' ? ['tv', 'movie'] : ['movie', 'tv'];
+    for (const kind of kinds) {
+      try {
+        const u = buildUrl(cfg, `/rexxar/api/v2/${kind}/${encodeURIComponent(hit.externalId)}?for_mobile=1`, true);
+        const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+        if (r.ok && r.json && r.json.title) return normalizeDoubanDetail(hit, r.json);
+      } catch { /* 换另一种条目类型再试 */ }
+    }
+    // 可用性优先：详情拉不到时仍按检索结果落库，并把原因如实回传
+    return { ...hit, warning: '详情接口未返回可用数据，已按检索结果创建（主创/简介可能为空）' };
+  }
+};
+
+/* ------------------------------------------------------------------ WMDB */
+
+function normalizeWmdb(cfg, rows) {
+  return (Array.isArray(rows) ? rows : []).slice(0, MAX_RESULTS).map((x) => {
+    const h = blankHit(cfg.id);
+    const cn = Array.isArray(x && x.data) && x.data[0] ? x.data[0] : {};
+    const id = String((x && (x.doubanId || x.imdbId || x.id)) || '');
+    h.externalId = id;
+    h.title = clip(cn.name || (x && x.originalName), 120);
+    h.originalTitle = clip(x && x.originalName, 120);
+    h.year = yearOf((x && (x.year || x.dateReleased)) || '');
+    h.type = /tv|series|剧集/i.test(String(x && x.type)) ? 'series' : 'movie';
+    h.synopsis = clipMulti(cn.description, 2000);
+    h.coverUrl = pickUrl(cn.poster);
+    h.tags = splitGenres(cn.genre);
+    h.rating = numOrNull(x && x.doubanRating);
+    h.referenceLinks = [
+      x && x.doubanId ? { label: '豆瓣条目', url: `https://movie.douban.com/subject/${x.doubanId}/` } : null,
+      x && x.imdbId ? { label: 'IMDb', url: `https://www.imdb.com/title/${x.imdbId}/` } : null
+    ].filter(Boolean);
+    h.sourceUrl = h.referenceLinks.length ? h.referenceLinks[0].url : '';
+    return h;
+  }).filter((h) => h.externalId && h.title);
+}
+
+const wmdb = {
+  async probe(cfg) {
+    const u = buildUrl(cfg, '/api/v1/movie/search?q=' + encodeURIComponent('英雄本色') + '&limit=1&lang=Cn');
+    const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+    ensureOk(r);
+    if (!r.json || !Array.isArray(r.json.data)) throw new SourceError(`返回结构缺少 data 数组 · ${r.target}`, r.status, clip(r.text, 160));
+    const first = r.json.data[0];
+    const cn = first && Array.isArray(first.data) && first.data[0] ? first.data[0].name : (first && first.originalName);
+    return { status: r.status, sample: cn ? String(cn).slice(0, 120) : '接口可达（本次无匹配）' };
+  },
+  async search(cfg, q) {
+    const u = buildUrl(cfg, '/api/v1/movie/search?q=' + encodeURIComponent(q) + '&limit=10&skip=0&lang=Cn');
+    const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+    ensureOk(r);
+    return normalizeWmdb(cfg, r.json && r.json.data);
+  },
+  async enrich(cfg, hit) { return hit; } // 该源搜索结果已含中文简介/海报，无独立详情接口
+};
+
+/* ------------------------------------------------------------------ TMDB */
+/* 按 TMDB 官方公开 API 字段实现；本机无凭证，真实返回需用户填 Key 后由「测试连接」验证（未实测）。 */
+
+function tmdbImage(cfg, posterPath) {
+  if (!posterPath) return '';
+  const base = String(cfg.imageBaseUrl || '').replace(/\/+$/, '');
+  return base ? pickUrl(`${base}/t/p/w500${posterPath}`) : '';
+}
+
+function normalizeTmdb(cfg, rows) {
+  return (Array.isArray(rows) ? rows : []).filter((x) => x && x.media_type !== 'person')
+    .slice(0, MAX_RESULTS).map((x) => {
+      const h = blankHit(cfg.id);
+      const isMovie = x.media_type === 'movie';
+      h.externalId = String(x.id || '');
+      h.hint = x.media_type || 'movie';
+      h.title = clip(x.title || x.name, 120);
+      h.originalTitle = clip(x.original_title || x.original_name, 120);
+      h.year = yearOf(x.release_date || x.first_air_date);
+      h.type = isMovie ? 'movie' : 'series';
+      h.synopsis = clipMulti(x.overview, 2000);
+      h.coverUrl = tmdbImage(cfg, x.poster_path);
+      h.rating = numOrNull(x.vote_average);
+      if (x.id) {
+        const url = `https://www.themoviedb.org/${isMovie ? 'movie' : 'tv'}/${x.id}`;
+        h.sourceUrl = url;
+        h.referenceLinks = [{ label: 'TMDB 条目', url }];
+      }
+      return h;
+    }).filter((h) => h.externalId && h.title);
+}
+
+const tmdb = {
+  async probe(cfg) {
+    const u = buildUrl(cfg, '/search/multi?query=' + encodeURIComponent('Inception') + '&language=zh-CN&page=1');
+    const headers = baseHeaders(cfg);
+    applyAuth(u, headers, cfg);
+    const r = await httpGet(u, headers, cfg.timeoutMs);
+    ensureOk(r);
+    if (!r.json || !Array.isArray(r.json.results)) throw new SourceError(`返回结构缺少 results 数组 · ${r.target}`, r.status, clip(r.text, 160));
+    const first = r.json.results.find((x) => x && x.media_type !== 'person');
+    return { status: r.status, sample: first ? String(first.title || first.name).slice(0, 120) : '接口可达（本次无匹配）' };
+  },
+  async search(cfg, q) {
+    const u = buildUrl(cfg, '/search/multi?query=' + encodeURIComponent(q) + '&language=zh-CN&page=1');
+    const headers = baseHeaders(cfg);
+    applyAuth(u, headers, cfg);
+    const r = await httpGet(u, headers, cfg.timeoutMs);
+    ensureOk(r);
+    return normalizeTmdb(cfg, r.json && r.json.results);
+  },
+  async enrich(cfg, hit) { return hit; } // search/multi 结果已含简介与海报
+};
+
+/* ------------------------------------------------------------------ TVmaze */
+
+function normalizeTvmazeShow(cfg, show) {
+  const h = blankHit(cfg.id);
+  h.externalId = String(show && show.id ? show.id : '');
+  h.title = clip(show && show.name, 120);
+  h.originalTitle = '';
+  h.year = yearOf(show && show.premiered);
+  h.type = /reality|variety|talk/i.test(String(show && show.type)) ? 'other' : 'series';
+  h.synopsis = clipMulti(stripHtml(show && show.summary), 2000);
+  h.coverUrl = pickUrl(show && show.image && (show.image.medium || show.image.original));
+  h.tags = Array.isArray(show && show.genres) ? show.genres.map((g) => clip(g, 24)).filter(Boolean).slice(0, 20) : [];
+  h.rating = numOrNull(show && show.rating && show.rating.average);
+  h.region = clip(show && show.network && show.network.country && show.network.country.name, 60);
+  h.referenceLinks = [];
+  if (show && show.url) h.referenceLinks.push({ label: 'TVmaze 条目', url: String(show.url) });
+  if (show && show.externals && show.externals.imdb) {
+    h.referenceLinks.push({ label: 'IMDb', url: `https://www.imdb.com/title/${show.externals.imdb}/` });
+  }
+  h.referenceLinks = h.referenceLinks.filter((l) => pickUrl(l.url));
+  h.sourceUrl = h.referenceLinks.length ? h.referenceLinks[0].url : '';
+  return h;
+}
+
+const tvmaze = {
+  async probe(cfg) {
+    const u = buildUrl(cfg, '/singlesearch/shows?q=' + encodeURIComponent('Breaking Bad'));
+    const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+    ensureOk(r);
+    if (!r.json || !r.json.name) throw new SourceError(`返回结构不是节目详情 · ${r.target}`, r.status, clip(r.text, 160));
+    return { status: r.status, sample: String(r.json.name).slice(0, 120) };
+  },
+  async search(cfg, q) {
+    const u = buildUrl(cfg, '/search/shows?q=' + encodeURIComponent(q));
+    const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+    ensureOk(r);
+    const rows = Array.isArray(r.json) ? r.json : [];
+    return rows.slice(0, MAX_RESULTS).map((x) => normalizeTvmazeShow(cfg, x && x.show ? x.show : x))
+      .filter((h) => h.externalId && h.title);
+  },
+  async enrich(cfg, hit) { return hit; }
+};
+
+const ADAPTERS = Object.freeze({ douban, wmdb, tmdb, tvmaze });
+
+function adapterFor(cfg) {
+  const a = ADAPTERS[cfg && cfg.protocol];
+  if (!a) throw new SourceError(`未知的数据源协议：${cfg && cfg.protocol}`);
+  return a;
+}
+
+/** 测试连接：返回结构化结果（不抛），含真实 HTTP 状态、上游错误原文、耗时与样例标题 */
+async function testConnection(cfg) {
+  const started = Date.now();
+  try {
+    const p = await adapterFor(cfg).probe(cfg);
+    return {
+      ok: true, status: p.status,
+      message: `连接成功（HTTP ${p.status}）`, sample: p.sample,
+      elapsedMs: Date.now() - started
+    };
+  } catch (e) {
+    return {
+      ok: false, status: e && e.status ? e.status : null,
+      message: e && e.message ? e.message : '连接失败', sample: '',
+      elapsedMs: Date.now() - started
+    };
+  }
+}
+
+async function search(cfg, q) {
+  return adapterFor(cfg).search(cfg, q);
+}
+
+async function enrich(cfg, hit) {
+  return adapterFor(cfg).enrich(cfg, hit);
+}
+
+/** 归一化结果 → validate.validateItem 可直接消费的输入（字段已裁剪到合法范围） */
+function toItemInput(hit, listId) {
+  const year = Number(hit.year);
+  return {
+    listId,
+    title: clip(hit.title, 120),
+    original_title: clip(hit.originalTitle, 120),
+    type: TYPES.includes(hit.type) ? hit.type : 'other',
+    year: Number.isInteger(year) && year >= YEAR_MIN && year <= YEAR_MAX ? year : null,
+    director: clip(hit.director, 120),
+    cast: (Array.isArray(hit.cast) ? hit.cast : []).slice(0, 30).map((x) => clip(x, 60)).filter(Boolean),
+    synopsis: clipMulti(hit.synopsis, 2000),
+    cover_url: pickUrl(hit.coverUrl),
+    region: clip(hit.region, 60),
+    tags: (Array.isArray(hit.tags) ? hit.tags : []).slice(0, 20).map((x) => clip(x, 24)).filter(Boolean),
+    reference_links: (Array.isArray(hit.referenceLinks) ? hit.referenceLinks : [])
+      .filter((l) => l && pickUrl(l.url)).slice(0, 10)
+      .map((l) => ({ label: clip(l.label, 60) || '资料', url: pickUrl(l.url) }))
+  };
+}
+
+module.exports = {
+  SourceError, ADAPTERS, testConnection, search, enrich, toItemInput,
+  // 归一化函数导出供单测直接吃真实响应样本
+  normalizeDoubanSuggest, normalizeDoubanDetail, normalizeWmdb,
+  normalizeTmdb, normalizeTvmazeShow, safeTarget, doubanType
+};

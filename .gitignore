@@ -33,5 +33,9 @@ output/
 config.env
 .env
 
+# 外部数据源凭证：运行时生成于 DATA_DIR，绝不进仓库、绝不打进 .fpk
+metadata-sources.json
+metadata-sources.json.tmp
+
 # AI 记忆属于本地工作数据，不进仓库
 .workbuddy/memory/

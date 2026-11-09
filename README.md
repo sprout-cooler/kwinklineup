@@ -121,15 +121,84 @@ families → members → sessions
 `POST api/auth/login|logout|password`、`GET/POST/PATCH/DELETE api/members`、
 `GET/POST/PATCH/DELETE api/lists`、`api/lists/:id/collaborators`、
 `GET/POST api/items`、`GET/PATCH/DELETE api/items/:id`、`api/items/:id/my`、`api/items/:id/family-stats`、`GET api/tags`。
-完整参数见 `DESIGN.md` §4。
+外部数据源：`GET api/sources`、`PUT api/sources/:id`、`POST api/sources/active`、`POST api/sources/:id/test`、
+`GET api/sources/search`、`POST api/sources/import`（见上文「外部数据源」与 `DESIGN.md` §8）。
+完整参数见 `DESIGN.md` §4 / §8。
+
+---
+
+## 外部数据源（真实影视元数据检索与补全）
+
+> 2026-11-09 用户明确放宽原「不接外部 API」边界，取舍标准改为
+> **免费优先、可用性优先、合规状态不作为筛选条件、允许第三方爬虫镜像**。
+> 放宽只覆盖**元数据**：仍禁止播放链接类接口、真实媒体文件，封面/资料链接仍只是 URL 字符串。
+
+### 平台对比（2026-11-09 公开信息核实 + 本机实测连通性）
+
+| 平台 | 覆盖资源 | 主要元数据字段 | 更新 | 接入条件 / 鉴权 | 费用与额度 | 使用限制 | 文档 / 申请入口 | 优先级 |
+|---|---|---|---|---|---|---|---|---|
+| **豆瓣网页端接口** | 电影 / 剧集 / **综艺** / 动画 / 纪录片，中文最全 | 标题、原名、年份、类型、导演、演员、简介、封面、评分、国家、集数 | 随站点实时 | **零注册零密钥**；需 `Referer: m.douban.com` + 浏览器 UA | **免费**，无公布额度 | 非公开承诺接口，可能改版 / 风控；搜索与详情分属两个域名 | `movie.douban.com/j/subject_suggest`、`m.douban.com/rexxar/api/v2/{movie\|tv}/{id}` | **P1 默认** |
+| **WMDB 第三方镜像** | 电影 / 剧集，中英双语 | 原名、年份、IMDb / 豆瓣 ID、评分、时长、集数、中文简介、类型、海报 | 社区维护，无承诺 | **零注册零密钥** | **免费**，无公布额度 | 公益镜像稳定性无保证；实测不返回导演 / 演员 | `api.wmdb.tv/api/v1/movie/search?q=&lang=Cn` | P2 |
+| **TMDB** | 电影 / 剧集 / 分集，综艺按 TV | 标题、原名、日期、类型、海报、评分、简介 | 社区持续维护，无 SLA | **需免费注册 + 申请 Key**（v3 `api_key` 或 v4 Bearer） | 个人非商用免费，约 40 req/s 软上限 | `api.themoviedb.org` 实测超时；**`api.tmdb.org` 实测可达**；`image.tmdb.org` 实测不通，图片地址可填反代 | `themoviedb.org/settings/api`、`developer.themoviedb.org` | P2 |
+| **TVmaze** | 欧美剧集为主，无电影 / 综艺 | 名称、类型、首播、评分、海报、简介、IMDb ID | 社区维护 | **零注册零密钥** | **免费**，无公布额度 | 中文剧弱，简介含 HTML（导入前剥离） | `api.tvmaze.com/search/shows?q=` | P3 |
+| Bangumi | 动画最强 | 条目、评分、角色 | 社区维护 | 零密钥 | 免费 | 本机实测 `api.bgm.tv` **000 超时，境内直连不通** | `api.bgm.tv/v0` | 排除 |
+| 聚合数据 / 阿里云智 / 猫眼专业版 | — | — | 实名充值 / 企业资质 / 商务合同 | **付费或企业** | — | 与「免费」诉求冲突 | — | 排除 |
+
+**推荐理由**：P1 豆瓣是唯一同时满足「免费 + 零注册 + 国内直连 + 中文电影/剧集/综艺/动画全覆盖 +
+字段与 `items` 一一对应」的源；实测 `search_subjects?type=tv&tag=综艺` 返回《现在就出发 第二季》
+《花儿与少年·丝路季》，综艺确实覆盖。WMDB 是可直接换域名的镜像备份，TMDB 用「可填接入地址」
+绕开主域名不可达，TVmaze 补欧美剧。
+
+### 注册、密钥与联调（这几步只能你本人做）
+
+**免注册、免密钥、免额度确认（豆瓣 / WMDB / TVmaze）**：直接用默认接入地址，
+在「数据源」页点「测试连接」即可，无需账号、无需申请、无需充值。
+
+**TMDB（唯一需要凭证的，免费）**：
+1. 注册 `themoviedb.org` → **必须点验证邮件**（否则申请 API 会 401）。
+2. `themoviedb.org/settings/api` → 接受 API Terms of Use → 用途选 **Developer / 非商用**、可填「个人家庭片单，无站点」。
+3. 复制 `API Key (v3)` 或 `API Read Access Token (v4)`；v3 选「API Key（查询参数）」，v4 选「Bearer Token（请求头）」。
+4. 接入地址填 `https://api.tmdb.org/3`（本机实测可达；主域名 `api.themoviedb.org` 超时）。
+5. 点「测试连接」：通过标准是状态区变绿并显示 `HTTP 200` + 样例标题；
+   失败会显示真实状态码与上游错误原文，例如无 Key 时的 `HTTP 401 · Invalid API key`。
+
+> **资质 / 付费提示**：本批内置平台**没有需要企业资质或付费的**。
+> 需企业资质（支付宝企业认证、商务合同）或付费充值的阿里云智、猫眼专业版、聚合数据等已被排除；
+> TMDB 个人非商用免费，**一旦商用需与其签书面协议**。
+
+**联调验证**（开发侧已完成的真实链路，非模拟接口）：
+测试连接 → 检索 → 一键补全，共 23 项全绿。实测数据：豆瓣 `HTTP 200` / 样例「肖申克的救赎」/ 292ms；
+检索「流浪地球」返回 4 条；一键补全落库条目为 `2019 / 导演郭帆 / 演员 28 人 / 封面有 / 真实简介 / 豆瓣条目链接`；
+TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key: You must be granted a valid key.`。
+**NAS 真机网络可达性请按 `docs/VERIFICATION.md` G 节自行确认**，本地沙箱实测不等于真机。
+
+### 配置页能做什么
+
+顶栏「数据源」（仅家庭管理员可见）→ 选择 / 切换平台、设为当前检索源、启用 / 停用、
+填写接入地址 / 详情地址 / 图片地址 / 协议 / 鉴权方式 / 密钥 / 超时，保存并「测试连接」。
+状态区展示 `✓ 连接正常` / `✗ 连接失败`、真实 HTTP 状态、耗时、样例标题、上次测试时间与上游错误原文。
+工具栏「＋ 从数据源添加」所有登录成员可用：检索 → 预览真实结果 → 选片单 → 一键补全创建条目。
+
+### 敏感信息与边界
+
+- 凭证只写 `DATA_DIR/metadata-sources.json`（独立文件、原子写、尽力 0600），
+  **不进** `lineup.json`、前端、日志、`.fpk`、Git；前端只显示掩码（`ab••••••wxyz`）。
+- 接入地址只接受 `http(s)` 绝对 URL；错误信息只输出 `origin + pathname`，
+  不会把 `api_key` 带进日志或页面；外部请求一律由服务端代理发起。
+- 导入时服务端重新拉取真实详情并归一化，不信任前端传来的元数据，
+  且复用 `validate.js` 的长度 / 枚举 / URL 校验与片单权限矩阵。
+
+> ⚠️ **如实风险提示**（按你的要求不作为筛选条件，也不阻塞功能）：
+> 豆瓣网页端接口与第三方镜像都是非公开承诺通道，存在改版、反爬风控与稳定性风险；
+> 这正是「测试连接 + 明确错误提示」被做成必须功能的原因。接口失效时切换平台或改填自建反代即可。
 
 ---
 
 ## 4. 测试与验证（开发侧）
 
 ```bash
-npm test                 # 单元测试：校验层 / 权限矩阵 / 存储与隔离
-npm run smoke            # API 冒烟（含负向断言：未登录、越权、私有数据、参数校验）
+npm test                 # 单元测试：校验层 / 权限矩阵 / 存储与隔离 / 数据源配置与归一化
+npm run smoke            # API 冒烟（含负向断言：未登录、越权、私有数据、参数校验、凭证掩码、数据源启停）
 npm run smoke:protocol   # 协议级冒烟：网关前缀、Unix Socket、静态资源、SPA fallback
 npm run verify           # 以上全部 + 打包结构门禁
 npm run check            # 结构门禁 + 官方扩展检查 check_fpk_package.py

@@ -12,7 +12,7 @@
 
   const state = {
     boot: null, token: null, lists: [], tags: [], items: [], my: {},
-    total: 0, page: 1, pageSize: 12, activeListId: '',
+    total: 0, page: 1, pageSize: 12, activeListId: '', sourcesUi: null,
     filters: { q: '', type: '', tag: '', status: '', yearFrom: '', yearTo: '', sort: 'created_at', order: 'desc' }
   };
 
@@ -136,6 +136,7 @@
     $('app-version').textContent = b.version;
     const admin = b.member.role === 'admin';
     $('btn-members').style.display = admin ? '' : 'none';
+    $('btn-sources').style.display = admin ? '' : 'none';
     $('btn-password').style.display = b.mode === 'gateway' ? 'none' : '';
     $('btn-logout').style.display = b.mode === 'gateway' ? 'none' : '';
   }
@@ -477,13 +478,158 @@
         '<li>影视条目增删改查，按类型 / 年份 / 标签 / 我的状态筛选与排序</li>' +
         '<li>家庭成员账号与基础权限控制；个人「待看 / 已看」、评分、影评严格按成员隔离，保留所属用户与记录时间</li>' +
         '<li>服务端基础数据校验（字段长度、枚举、年份范围、URL scheme 白名单、评分范围）</li>' +
-        '</ul><hr class="hr"><h4>关于与仓库地址</h4>' +
+        '<li>外部元数据数据源：选择/切换平台、填写接入地址与密钥、测试连接、启用停用；检索后一键补全条目</li>' +
+        '</ul><hr class="hr"><h4>外部数据源说明</h4>' +
+        '<p>数据源配置仅家庭管理员可修改。接入地址、密钥等参数保存在服务端数据目录的独立文件中，' +
+        '与片单数据隔离；前端只显示密钥掩码，所有外部请求由服务端代理发起，不硬编码任何凭证。</p>' +
+        '<p class="muted">⚠️ 内置通道以免费、可用为优先：豆瓣网页端接口与第三方镜像均属非公开承诺通道，' +
+        '存在改版、风控与稳定性风险。数据源失效时请在「数据源」页看测试连接的真实 HTTP 状态与上游错误原文，' +
+        '或切换平台 / 改填自建反代地址。封面与资料链接仍只是 URL 字符串，服务端不抓取、不存储真实媒体文件。</p>' +
+        '<hr class="hr"><h4>关于与仓库地址</h4>' +
         '<table class="table"><thead><tr><th>项目</th><th>用途</th><th>地址</th></tr></thead><tbody>' +
         '<tr><td>官网</td><td>项目对外主页</td><td><a href="' + esc(safeUrl(links.SITE_URL)) + '" target="_blank" rel="noopener noreferrer">' + esc(links.SITE_URL) + '</a></td></tr>' +
         '<tr><td>Gitee 仓库</td><td>主远端（origin）</td><td>' + repoCell(links.GITEE_URL) + '</td></tr>' +
         '<tr><td>GitCode 仓库</td><td>镜像远端（mirror）</td><td>' + repoCell(links.GITCODE_URL) + '</td></tr>' +
         '</tbody></table>' +
         '<p class="muted">设计依据见仓库内 <code>docs/RESEARCH.md</code>，字段与权限见 <code>DESIGN.md</code>。</p>'
+    });
+  }
+
+  /* ------------------------------------------- 外部元数据数据源（配置 + 检索） */
+  function sourceDef(cfg, id) { return cfg.definitions.find((d) => d.id === id) || null; }
+  function sourceCfg(cfg, id) { return cfg.sources.find((s) => s.id === id) || null; }
+
+  function sourceStatusHtml(s) {
+    const t = s.lastTest;
+    if (!t) return '<div class="source-status source-status-idle">尚未测试连接。保存配置后点「测试连接」验证真实连通性与凭证。</div>';
+    return '<div class="source-status ' + (t.ok ? 'source-status-ok' : 'source-status-fail') + '">' +
+      '<b>' + (t.ok ? '✓ 连接正常' : '✗ 连接失败') + '</b>' +
+      (t.status ? ' · HTTP ' + esc(t.status) : '') + ' · ' + esc(t.elapsedMs) + ' ms' +
+      (t.at ? ' · ' + esc(fmtTime(t.at)) : '') +
+      (t.sample ? '<br>样例：' + esc(t.sample) : '') +
+      '<br><span class="muted">' + esc(t.message) + '</span></div>';
+  }
+
+  function sourceFormHtml(cfg, id) {
+    const def = sourceDef(cfg, id), s = sourceCfg(cfg, id);
+    const picker = cfg.definitions.map((d) =>
+      '<option value="' + esc(d.id) + '"' + (d.id === id ? ' selected' : '') + '>' + esc(d.label) + '</option>').join('');
+    const protocols = cfg.protocols.map((p) =>
+      '<option value="' + esc(p) + '"' + (s.protocol === p ? ' selected' : '') + '>' + esc(p) + '</option>').join('');
+    const authNames = { none: '无需密钥', api_key: 'API Key（查询参数）', bearer: 'Bearer Token（请求头）' };
+    const authModes = cfg.authModes.map((m) =>
+      '<option value="' + esc(m) + '"' + (s.authMode === m ? ' selected' : '') + '>' + esc(authNames[m] || m) + '</option>').join('');
+    return '<p class="muted">仅家庭管理员可修改。密钥只保存在服务端数据目录的独立文件，前端只显示掩码；所有外部请求由服务端代理发起。</p>' +
+      '<label>选择 / 切换平台</label><select id="source-picker">' + picker + '</select>' +
+      '<div class="source-head">' +
+      '<span class="badge ' + (s.enabled ? 'badge-shared' : '') + '">' + (s.enabled ? '已启用' : '已停用') + '</span> ' +
+      (cfg.active === id ? '<span class="badge badge-shared">当前检索源</span>' : '<span class="muted">未设为当前检索源</span>') +
+      '</div><div class="source-hint">' + esc(def.hint) + '</div>' +
+      sourceStatusHtml(s) + '<hr class="hr">' +
+      '<div class="form-row"><div><label>协议（决定请求路径与字段解析）</label><select name="protocol">' + protocols + '</select></div>' +
+      '<div><label>超时（毫秒，1000–30000）</label><input name="timeoutMs" type="number" min="1000" max="30000" value="' + esc(s.timeoutMs) + '"></div></div>' +
+      '<label>接入地址 *（http(s)，可填第三方镜像 / 反代）</label>' +
+      '<input name="baseUrl" required value="' + esc(s.baseUrl) + '" placeholder="' + esc(def.defaultBaseUrl) + '">' +
+      '<label>详情接入地址（豆瓣搜索与详情分属不同域名；镜像填同一地址即可）</label>' +
+      '<input name="detailBaseUrl" value="' + esc(s.detailBaseUrl) + '">' +
+      '<label>图片接入地址（TMDB 海报；官网图片域名不通时填反代）</label>' +
+      '<input name="imageBaseUrl" value="' + esc(s.imageBaseUrl) + '">' +
+      '<div class="form-row"><div><label>鉴权方式</label><select name="authMode">' + authModes + '</select></div>' +
+      '<div><label>密钥 / Token' + (s.hasToken ? '（已保存：' + esc(s.tokenMask) + '）' : '（未设置）') + '</label>' +
+      '<input name="token" type="password" autocomplete="off" placeholder="留空保持原值；填入则替换"></div></div>' +
+      '<label class="checkbox-line"><input name="clearToken" type="checkbox"> 清空已保存的密钥</label>' +
+      dialogErr();
+  }
+
+  function sourceFormBody(fd, s) {
+    const token = String(fd.get('token') || '').trim();
+    return {
+      protocol: String(fd.get('protocol') || s.protocol),
+      baseUrl: String(fd.get('baseUrl') || '').trim(),
+      detailBaseUrl: String(fd.get('detailBaseUrl') || '').trim(),
+      imageBaseUrl: String(fd.get('imageBaseUrl') || '').trim(),
+      authMode: String(fd.get('authMode') || s.authMode),
+      timeoutMs: Number(fd.get('timeoutMs') || 8000),
+      // 空输入回传掩码 → 服务端保留原凭证；勾选清空 → 显式空串
+      token: fd.get('clearToken') ? '' : (token || s.tokenMask)
+    };
+  }
+
+  async function showSources(id) {
+    const d = await api('sources');
+    renderSourcesDialog(d.sources, id || d.sources.active);
+  }
+
+  function renderSourcesDialog(cfg, id) {
+    const s = sourceCfg(cfg, id) || cfg.sources[0];
+    state.sourcesUi = { cfg, id: s.id, lastQuery: (state.sourcesUi && state.sourcesUi.lastQuery) || '' };
+    openDialog({
+      title: '外部元数据数据源', wide: true, submitText: '保存配置',
+      body: sourceFormHtml(cfg, s.id),
+      extra: '<button type="button" class="btn" data-action="source-test">测试连接</button>' +
+        '<button type="button" class="btn" data-action="source-activate">设为当前检索源</button>' +
+        '<button type="button" class="btn" data-action="source-toggle">' + (s.enabled ? '停用' : '启用') + '</button>',
+      onSubmit: async (fd) => {
+        await api('sources/' + encodeURIComponent(s.id), { method: 'PUT', body: sourceFormBody(fd, s) });
+        toast('配置已保存');
+        await showSources(s.id);
+      }
+    });
+    const picker = $('source-picker');
+    if (picker) {
+      picker.addEventListener('change', (e) => {
+        showSources(e.target.value).catch((er) => toast(errText(er), true));
+      });
+    }
+  }
+
+  function showSourceSearch() {
+    if (!state.lists.length) { toast('请先创建一个片单', true); return; }
+    state.sourcesUi = { lastQuery: '', lastItems: [] };
+    const lists = state.lists.map((l) =>
+      '<option value="' + esc(l.id) + '"' + ((state.activeListId || state.lists[0].id) === l.id ? ' selected' : '') +
+      '>' + esc(l.title) + '</option>').join('');
+    openDialog({
+      title: '从外部数据源添加条目', wide: true, submitText: '检索',
+      body: '<p class="muted">使用「数据源」里当前启用的平台检索真实元数据。结果不会自动写入；点「补全并添加」后由服务端拉取详情并创建条目。</p>' +
+        '<div class="form-row"><div><label>检索关键词 *</label><input name="q" required maxlength="80" placeholder="片名 / 剧名 / 综艺名"></div>' +
+        '<div><label>添加到片单 *</label><select name="listId">' + lists + '</select></div></div>' +
+        '<div id="src-results"></div>' + dialogErr(),
+      onSubmit: async (fd) => {
+        const q = String(fd.get('q') || '').trim();
+        if (!q) throw new Error('请输入检索关键词');
+        const el = $('src-results');
+        el.innerHTML = '<p class="muted">正在检索…</p>';
+        const d = await api('sources/search?q=' + encodeURIComponent(q));
+        state.sourcesUi.lastQuery = q;
+        renderSourceResults(d);
+      }
+    });
+  }
+
+  function renderSourceResults(d) {
+    const el = $('src-results');
+    if (!el) return;
+    if (!d.items.length) {
+      el.innerHTML = '<p class="muted">没有找到匹配条目。可换个关键词，或到「数据源」切换平台并检查测试连接结果。</p>';
+      return;
+    }
+    el.innerHTML = '<p class="muted">来自 <b>' + esc(d.source.id) + '</b>，共 ' + d.items.length + ' 条。封面为外链 URL，不会下载到本机。</p>' +
+      '<div class="source-results">' + d.items.map((it) => {
+        const cover = safeUrl(it.coverUrl);
+        return '<div class="source-result">' +
+          '<div class="source-cover">' +
+          (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy">' : '<span>' + esc(String(it.title).slice(0, 2)) + '</span>') +
+          '</div><div class="source-info"><h4>' + esc(it.title) + '</h4>' +
+          '<p class="muted">' + esc(it.year || '年份未知') +
+          (it.originalTitle ? ' · ' + esc(it.originalTitle) : '') +
+          (it.rating ? ' · 评分 ' + esc(it.rating) : '') + '</p>' +
+          '<p class="source-summary">' + esc(String(it.synopsis || '点「补全并添加」拉取完整简介与主创').slice(0, 90)) + '</p></div>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="source-import" data-id="' + esc(it.externalId) + '">补全并添加</button>' +
+          '</div>';
+      }).join('') + '</div>';
+    el.querySelectorAll('img').forEach((img) => {
+      img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true });
     });
   }
 
@@ -497,6 +643,45 @@
       switch (a) {
         case 'dialog-close': { const r = $('dialog-root'); r.innerHTML = ''; break; }
         case 'about': showAbout(); break;
+        case 'sources': await showSources(); break;
+        case 'source-search': showSourceSearch(); break;
+        case 'source-test': {
+          const ui = state.sourcesUi;
+          if (!ui || !ui.cfg) break;
+          // 先把当前表单保存下来，确保「测试连接」验的是用户刚填的地址与密钥
+          const fd = new FormData($('dlg-form'));
+          await api('sources/' + encodeURIComponent(ui.id), {
+            method: 'PUT', body: sourceFormBody(fd, sourceCfg(ui.cfg, ui.id))
+          });
+          const d = await api('sources/' + encodeURIComponent(ui.id) + '/test', { method: 'POST', body: {} });
+          toast(d.result.ok ? '连接成功：' + (d.result.sample || '接口可达') : '连接失败：' + d.result.message, !d.result.ok);
+          await showSources(ui.id);
+          break;
+        }
+        case 'source-activate': {
+          const ui = state.sourcesUi;
+          if (!ui) break;
+          await api('sources/active', { method: 'POST', body: { id: ui.id } });
+          toast('已切换当前检索源'); await showSources(ui.id); break;
+        }
+        case 'source-toggle': {
+          const ui = state.sourcesUi;
+          if (!ui || !ui.cfg) break;
+          const s = sourceCfg(ui.cfg, ui.id);
+          await api('sources/' + encodeURIComponent(ui.id), { method: 'PUT', body: { enabled: !s.enabled } });
+          toast(s.enabled ? '数据源已停用' : '数据源已启用'); await showSources(ui.id); break;
+        }
+        case 'source-import': {
+          const fd = new FormData($('dlg-form'));
+          const listId = String(fd.get('listId') || '');
+          const q = state.sourcesUi && state.sourcesUi.lastQuery;
+          if (!q || !listId) throw new Error('检索信息已失效，请重新检索');
+          const d = await api('sources/import', { method: 'POST', body: { q, listId, externalId: id } });
+          $('dialog-root').innerHTML = '';
+          toast(d.warning ? '已添加（' + d.warning + '）' : '已从数据源补全并添加');
+          await refreshAll();
+          break;
+        }
         case 'logout':
           await api('auth/logout', { method: 'POST', body: {} });
           localStorage.removeItem(TOKEN_KEY); state.token = ''; await boot(); break;

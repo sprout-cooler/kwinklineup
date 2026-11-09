@@ -38,6 +38,7 @@
       <div class="topbar-actions">
         <span id="current-user" class="user-chip"></span>
         <button class="btn btn-ghost" data-action="about">关于</button>
+        <button class="btn btn-ghost" data-action="sources" id="btn-sources">数据源</button>
         <button class="btn btn-ghost" data-action="members" id="btn-members">成员</button>
         <button class="btn btn-ghost" data-action="password" id="btn-password">改密</button>
         <button class="btn btn-ghost" data-action="logout" id="btn-logout">退出</button>
@@ -71,6 +72,7 @@
             <label>排序 <select id="f-sort"></select></label>
             <label>方向 <select id="f-order"><option value="desc">降序</option><option value="asc">升序</option></select></label>
             <button class="btn btn-ghost btn-sm" data-action="filter-reset">重置</button>
+            <button class="btn btn-ghost btn-sm" data-action="source-search">＋ 从数据源添加</button>
             <span id="result-count" class="result-count"></span>
           </div>
         </section>

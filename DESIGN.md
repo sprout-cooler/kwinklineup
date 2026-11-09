@@ -182,6 +182,12 @@ families 1 ──< members
 | GET/PUT/DELETE | `api/items/:id/my` | 本人状态/评分/影评（严格私有） |
 | GET | `api/items/:id/family-stats` | 聚合：待看数、已看数、评分人数、平均分（不含任何归属信息） |
 | GET | `api/tags` | 当前成员可见条目的标签词表（用于筛选下拉） |
+| GET | `api/sources` | 数据源配置视图（admin；只回显密钥掩码，无明文凭证） |
+| PUT | `api/sources/:id` | 修改协议 / 接入地址 / 详情地址 / 图片地址 / 鉴权 / 密钥 / 超时 / 启停（admin） |
+| POST | `api/sources/active` | 切换当前检索源（admin） |
+| POST | `api/sources/:id/test` | 真实联调：服务端代理请求，返回 HTTP 状态、上游错误原文、耗时、样例标题（admin） |
+| GET | `api/sources/search?q=` | 用当前启用源检索，返回归一化结果（不落库；所有登录成员可用） |
+| POST | `api/sources/import` | `{q, externalId, listId}` → 重新拉真实详情 → 归一化 → 校验 → 创建条目（受片单权限约束） |
 
 ### 4.1 `GET api/items` 查询参数
 
@@ -269,3 +275,91 @@ kwinklineup/                        # 仓库根（布局 A：包目录在子目�
 ├── releases/                       # 唯一产物落点（版本化 fpk + build-log.json）
 └── README.md / DESIGN.md / AGENTS.md / package.json
 ```
+
+---
+
+## 8. 外部元数据数据源（2026-11-09 放宽边界后新增）
+
+### 8.1 选型与约束
+
+用户明确要求「免费优先、可用性优先、合规状态不作为筛选条件、允许第三方爬虫镜像」。
+内置 5 个平台槽位、4 种协议适配器（`douban` / `wmdb` / `tmdb` / `tvmaze`），
+第 5 个 `custom` 用于任意兼容镜像或自建反代。取舍与实测连通性见 `docs/RESEARCH.md` §9。
+
+硬边界不变：只读写元数据字段，**不引入播放链接、不碰真实媒体文件**；
+封面 / 资料链接仍只是 URL 字符串，服务端不下载图片、不抓取视频。
+
+### 8.2 配置数据模型
+
+独立文件 `DATA_DIR/metadata-sources.json`（与 `lineup.json` 物理隔离，原子写，尽力 0600）：
+
+```json
+{
+  "schema": 1,
+  "active": "douban",
+  "sources": [
+    {
+      "id": "douban", "protocol": "douban", "enabled": true,
+      "baseUrl": "https://movie.douban.com",
+      "detailBaseUrl": "https://m.douban.com",
+      "imageBaseUrl": "",
+      "authMode": "none",
+      "token": "",
+      "timeoutMs": 8000,
+      "lastTest": { "ok": true, "status": 200, "message": "连接成功（HTTP 200）", "sample": "肖申克的救赎", "elapsedMs": 292, "at": "..." }
+    }
+  ]
+}
+```
+
+- `authMode`：`none` / `api_key`（查询参数）/ `bearer`（请求头）。
+- 凭证**不进** `lineup.json` / 前端 / 日志 / `.fpk` / Git；`publicView()` 只输出掩码。
+- 掩码回传保留原值，显式空串清空；配置文件损坏时**拒绝启动**，与 `store.js` 口径一致。
+- 接入地址只接受 `http(s)` 绝对 URL（拒绝 `javascript:` / `data:` / 协议相对 URL）；
+  错误信息经 `safeTarget()` 只输出 `origin + pathname`，`api_key` 不外泄。
+
+### 8.3 权限与请求流
+
+| 动作 | 权限 | 说明 |
+|---|---|---|
+| 读 / 改 / 切换 / 测试 / 启停配置 | **仅 admin** | 普通成员读配置 403、改配置 403 |
+| 检索 `GET api/sources/search` | 所有登录成员 | 只认当前 `active` 且 `enabled` 的源，成员不能借参数换接入地址 |
+| 导入 `POST api/sources/import` | 所有登录成员 + `canCreateItem` | 复用片单权限矩阵，越权 403 / 不可见 404 |
+
+```
+配置页(admin) ──PUT/POST──> sources-config.js ──> metadata-sources.js ──fetch──> 外部平台
+检索弹窗 ──GET search────> 服务端代理 ────────────────────────────────────────────┤
+            └─POST import─> 重新拉详情 → 归一化 → validateItem → insertItem → lineup.json
+```
+
+前端 CSP `connect-src 'self'`，外部请求**只能**由服务端发起；
+`api.js` 的 `handle()` 已改为 async 以支持 await 检索 / 测试连接 / 导入。
+
+### 8.4 字段归一化映射
+
+| 应用字段 | 豆瓣 rexxar 详情 | WMDB | TMDB | TVmaze |
+|---|---|---|---|---|
+| `title` | `title` | `data[0].name` | `title` / `name` | `name` |
+| `original_title` | `original_title` | `originalName` | `original_title` / `original_name` | — |
+| `year` | `year` | `year` | `release_date` / `first_air_date` | `premiered` |
+| `type` | `type` + `genres` 推导 | `type` | `media_type` | `type`（Reality→other） |
+| `director` | `directors[].name` | — | — | — |
+| `cast` | `actors[].name` | — | — | — |
+| `synopsis` | `intro` | `data[0].description` | `overview` | `summary`（剥 HTML） |
+| `cover_url` | `cover_url` / `pic.large` | `data[0].poster` | `imageBaseUrl + /t/p/w500 + poster_path` | `image.medium` |
+| `tags` | `genres[]` | `data[0].genre` | — | `genres[]` |
+| `reference_links` | 豆瓣条目页 | 豆瓣 + IMDb | TMDB 条目页 | TVmaze + IMDb |
+
+归一化后统一按 `validate.js` 约束裁剪（标题 120、简介 2000、演员 30×60、标签 20×24、
+资料链接 10 条且必须 http(s)），保证外部脏数据不会导致导入失败或写入越界值。
+现有 `type` 五值枚举没有「综艺」，真人秀归 `other` 并保留「真人秀」标签。
+
+### 8.5 失败语义
+
+- 测试连接**不抛异常**，返回 `{ok, status, message, sample, elapsedMs}`，写回 `lastTest`；
+  `message` 含真实 HTTP 状态与上游错误体（如 `HTTP 401 · 上游：Invalid API key`）。
+- 检索 / 导入遇上游失败 → `502 UPSTREAM_ERROR`，`message` 含真实原因与不含 query 的目标地址。
+- 停用 → `409 SOURCE_DISABLED`；未填接入地址 → `400 SOURCE_NOT_CONFIGURED`；
+  缺关键词 → `400` + `fields`；找不到条目 → `404`。
+- 豆瓣详情接口不可用时**降级**：仍按检索结果创建条目，响应回传 `warning`，
+  前端提示「主创/简介可能为空」，不阻断可用性。

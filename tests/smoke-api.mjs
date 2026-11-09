@@ -4,6 +4,7 @@
  * 直接对真实 HTTP 服务发请求，不走 mock。
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { startServer, tempDir, request, makeReporter } from './helpers.mjs';
 
 const PORT = Number(process.env.SMOKE_PORT || 8797);
@@ -162,6 +163,56 @@ try {
   rep.check('负向：停用成员无法登录 401', r.status === 401, `status=${r.status}`);
   r = await call('/members/' + 'mem-parent', { method: 'PATCH', token: parent, body: { role: 'member' } });
   rep.check('负向：不能降级最后一个管理员 409', r.status === 409, `status=${r.status}`);
+
+  // --- 外部数据源配置（不访问外网：只验证权限、校验、掩码、启停与错误契约） ---
+  r = await call('/sources');
+  rep.check('负向：无凭证读数据源配置 401', r.status === 401, `status=${r.status}`);
+  r = await call('/sources', { token: kid });
+  rep.check('负向：普通成员读数据源配置 403', r.status === 403, `status=${r.status}`);
+  r = await call('/sources/douban', { method: 'PUT', token: kid, body: { enabled: false } });
+  rep.check('负向：普通成员改数据源配置 403', r.status === 403, `status=${r.status}`);
+
+  r = await call('/sources', { token: parent });
+  const srcView = data(r).sources;
+  rep.check('管理员可读平台清单（≥5）且默认 active=douban',
+    r.status === 200 && srcView.definitions.length >= 5 && srcView.active === 'douban');
+  rep.check('默认配置不含任何硬编码凭证', srcView.sources.every((s) => s.hasToken === false));
+
+  r = await call('/sources/douban', { method: 'PUT', token: parent, body: { baseUrl: 'javascript:alert(1)' } });
+  rep.check('负向：非法接入地址 400 + 字段级错误',
+    r.status === 400 && r.json.error.fields.some((f) => f.field === 'baseUrl'));
+
+  const SECRET = 'SMOKE_SECRET_TOKEN_abc123xyz';
+  r = await call('/sources/tmdb', { method: 'PUT', token: parent, body: { authMode: 'api_key', token: SECRET } });
+  rep.check('保存密钥 200', r.status === 200);
+  r = await call('/sources', { token: parent });
+  const tSrc = data(r).sources.sources.find((s) => s.id === 'tmdb');
+  rep.check('配置响应只回显掩码，绝无明文密钥',
+    !JSON.stringify(r.json).includes(SECRET) && tSrc.hasToken === true && tSrc.tokenMask.includes('••••'));
+  rep.check('凭证不写入 lineup.json', !fs.readFileSync(path.join(dir, 'lineup.json'), 'utf8').includes(SECRET));
+  r = await call('/sources/tmdb', { method: 'PUT', token: parent, body: { token: tSrc.tokenMask } });
+  rep.check('掩码回传保留原凭证', r.status === 200);
+  r = await call('/sources/tmdb', { method: 'PUT', token: parent, body: { token: '' } });
+  rep.check('显式空串清空凭证', data(r).sources.sources.find((s) => s.id === 'tmdb').hasToken === false);
+
+  r = await call('/sources/search', { token: parent });
+  rep.check('负向：检索缺关键词 400', r.status === 400 && r.json.error.fields.some((f) => f.field === 'q'));
+  r = await call('/sources/import', { method: 'POST', token: parent, body: {} });
+  rep.check('负向：导入缺字段 400 + 三处明细', r.status === 400 && r.json.error.fields.length === 3);
+
+  r = await call('/sources/douban', { method: 'PUT', token: parent, body: { enabled: false } });
+  rep.check('停用数据源 200', r.status === 200);
+  r = await call('/sources/search?q=any', { token: parent });
+  rep.check('负向：停用后检索 409 SOURCE_DISABLED', r.status === 409 && r.json.error.code === 'SOURCE_DISABLED');
+  r = await call('/sources/douban', { method: 'PUT', token: parent, body: { enabled: true } });
+  rep.check('重新启用数据源 200', r.status === 200);
+
+  r = await call('/sources/active', { method: 'POST', token: parent, body: { id: 'wmdb' } });
+  rep.check('切换当前检索源 200', r.status === 200 && data(r).sources.active === 'wmdb');
+  r = await call('/sources/active', { method: 'POST', token: parent, body: { id: 'not-there' } });
+  rep.check('负向：切到不存在的数据源 404', r.status === 404);
+  r = await call('/sources/active', { method: 'POST', token: parent, body: { id: 'douban' } });
+  rep.check('切回豆瓣 200', r.status === 200 && data(r).sources.active === 'douban');
 
   // --- 会话 ---
   r = await call('/auth/logout', { method: 'POST', token: guest, body: {} });

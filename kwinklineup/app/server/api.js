@@ -2,13 +2,14 @@
 /**
  * api.js —— 与 HTTP 完全解耦的业务路由层（便于单测直接调用）
  *
- * handle(ctx) 返回 { status, body }；body 统一为 { ok:true,data } / { ok:false,error }。
+ * handle(ctx) 为 async，返回 { status, body }；body 统一为 { ok:true,data } / { ok:false,error }。
+ * 外部元数据数据源的检索 / 测试连接 / 导入需要 await，其余 handler 保持同步亦可被 await。
  * ctx = { store, member, tokenHash, method, apiPath, query, body, env }
  */
 
 const {
   TYPES, STATUSES, VISIBILITIES, MEMBER_ROLES, COLLAB_ROLES, SORTS,
-  TYPE_LABELS, STATUS_LABELS, YEAR_MIN, YEAR_MAX,
+  TYPE_LABELS, STATUS_LABELS, YEAR_MIN, YEAR_MAX, cleanText,
   validateList, validateItem, validatePersonal, validateLogin,
   validateMember, validatePasswordChange, validateQuery, validateCollaboratorRole
 } = require('./validate');
@@ -16,6 +17,8 @@ const P = require('./permissions');
 const { hashPassword, verifyPassword, newId, createSession } = require('./auth');
 const { APP_VERSION } = require('./version');
 const REPO_LINKS = require('./repo-links');
+const { SourcesConfig } = require('./sources-config');
+const META = require('./metadata-sources');
 
 class ApiError extends Error {
   constructor(status, code, message, fields) {
@@ -114,6 +117,46 @@ function familyStats(store, itemId) {
       ? Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10
       : null
   };
+}
+
+/* ------------------------------------------- 外部元数据数据源辅助 */
+/** 每个 DATA_DIR 一份配置实例；凭证文件与 lineup.json 物理隔离 */
+const sourceConfigs = new Map();
+function getSourcesConfig(ctx) {
+  if (ctx.sourcesConfig) return ctx.sourcesConfig;
+  const dir = (ctx.env && ctx.env.dataDir) || process.cwd();
+  if (!sourceConfigs.has(dir)) sourceConfigs.set(dir, new SourcesConfig({ dataDir: dir }));
+  return sourceConfigs.get(dir);
+}
+function requireAdmin(ctx) {
+  const m = needMember(ctx);
+  if (!P.isAdmin(m)) fail(403, 'FORBIDDEN', '数据源配置仅家庭管理员可管理');
+  return m;
+}
+function sourceById(ctx, id) {
+  const cfg = getSourcesConfig(ctx);
+  const s = cfg.internal(id);
+  if (!s) fail(404, 'NOT_FOUND', '数据源不存在');
+  return { cfg, s };
+}
+/** 检索/导入只认当前启用的数据源，普通成员不能借参数切换到别的接入地址 */
+function activeSource(ctx) {
+  const cfg = getSourcesConfig(ctx);
+  const s = cfg.active();
+  if (!s) fail(404, 'NOT_FOUND', '当前数据源不存在');
+  if (!s.enabled) fail(409, 'SOURCE_DISABLED', '当前数据源已停用，请在数据源配置页启用或切换');
+  if (!s.baseUrl) fail(400, 'SOURCE_NOT_CONFIGURED', '当前数据源尚未填写接入地址');
+  return s;
+}
+function insertItem(ctx, m, list, input) {
+  const now = ctx.store.now();
+  const item = {
+    id: newId('itm'), family_id: m.family_id, list_id: list.id,
+    ...input, created_by: m.id, created_at: now, updated_at: now
+  };
+  ctx.store.data.items.push(item);
+  ctx.store.persist();
+  return item;
 }
 
 /* ------------------------------------------------------------------ 路由表 */
@@ -426,13 +469,7 @@ route('POST', 'items', (ctx) => {
   const list = assertListVisible(ctx.store, m, body.listId);
   if (!P.canCreateItem(ctx.store, m, list)) fail(403, 'FORBIDDEN', '没有权限在该片单新增条目');
   const input = bad(validateItem(body));
-  const now = ctx.store.now();
-  const item = {
-    id: newId('itm'), family_id: m.family_id, list_id: list.id,
-    ...input, created_by: m.id, created_at: now, updated_at: now
-  };
-  ctx.store.data.items.push(item);
-  ctx.store.persist();
+  const item = insertItem(ctx, m, list, input);
   return ok({ item: serializeItem(ctx.store, item) }, 201);
 });
 
@@ -528,9 +565,74 @@ route('GET', 'tags', (ctx) => {
   });
 });
 
+/* --- 外部元数据数据源：配置仅管理员可读写，检索/导入所有登录成员可用 --- */
+route('GET', 'sources', (ctx) => {
+  requireAdmin(ctx);
+  return ok({ sources: getSourcesConfig(ctx).publicView() });
+});
+
+route('PUT', 'sources/:id', (ctx) => {
+  requireAdmin(ctx);
+  const { cfg } = sourceById(ctx, ctx.params.id);
+  const r = cfg.update(ctx.params.id, requireObject(ctx.body));
+  if (!r.ok) fail(400, 'VALIDATION_ERROR', '数据校验未通过', r.fields);
+  return ok({ sources: cfg.publicView() });
+});
+
+route('POST', 'sources/active', (ctx) => {
+  requireAdmin(ctx);
+  const body = requireObject(ctx.body);
+  const cfg = getSourcesConfig(ctx);
+  if (!cfg.setActive(String(body.id || ''))) fail(404, 'NOT_FOUND', '数据源不存在');
+  return ok({ sources: cfg.publicView() });
+});
+
+/** 真实联调：由服务端代理发起请求，返回真实 HTTP 状态、上游错误原文、耗时与样例标题 */
+route('POST', 'sources/:id/test', async (ctx) => {
+  requireAdmin(ctx);
+  const { cfg, s } = sourceById(ctx, ctx.params.id);
+  const result = await META.testConnection(s);
+  cfg.setLastTest(s.id, result);
+  return ok({ result, sources: cfg.publicView() });
+});
+
+route('GET', 'sources/search', async (ctx) => {
+  needMember(ctx);
+  const q = cleanText(ctx.query.get('q') || '').slice(0, 80);
+  if (!q) fail(400, 'VALIDATION_ERROR', '请输入检索关键词', [{ field: 'q', message: '此项为必填' }]);
+  const s = activeSource(ctx);
+  const items = await META.search(s, q);
+  return ok({ q, source: { id: s.id, protocol: s.protocol }, items });
+});
+
+/** 一键补全：服务端重新拉真实详情并归一化，不信任前端传来的元数据 */
+route('POST', 'sources/import', async (ctx) => {
+  const m = needMember(ctx);
+  const body = requireObject(ctx.body);
+  const q = cleanText(String(body.q || '')).slice(0, 80);
+  const externalId = cleanText(String(body.externalId || '')).slice(0, 120);
+  const listId = cleanText(String(body.listId || '')).slice(0, 120);
+  const missing = [];
+  if (!q) missing.push({ field: 'q', message: '缺少检索关键词' });
+  if (!externalId) missing.push({ field: 'externalId', message: '缺少外部条目 ID' });
+  if (!listId) missing.push({ field: 'listId', message: '必须指定所属片单' });
+  if (missing.length) fail(400, 'VALIDATION_ERROR', '数据校验未通过', missing);
+
+  const list = assertListVisible(ctx.store, m, listId);
+  if (!P.canCreateItem(ctx.store, m, list)) fail(403, 'FORBIDDEN', '没有权限在该片单新增条目');
+  const s = activeSource(ctx);
+  const rows = await META.search(s, q);
+  const hit = rows.find((x) => x.externalId === externalId);
+  if (!hit) fail(404, 'NOT_FOUND', '检索结果中找不到该条目，请重新检索后再导入');
+  const full = await META.enrich(s, hit);
+  const input = bad(validateItem(META.toItemInput(full, listId)));
+  const item = insertItem(ctx, m, list, input);
+  return ok({ item: serializeItem(ctx.store, item), warning: full.warning || '', source: s.id }, 201);
+});
+
 /* ------------------------------------------------------------------ 分发 */
 
-function handle(ctx) {
+async function handle(ctx) {
   try {
     const method = String(ctx.method || 'GET').toUpperCase();
     let match = null;
@@ -542,7 +644,7 @@ function handle(ctx) {
     if (!match) fail(404, 'NOT_FOUND', `接口不存在: ${method} ${ctx.apiPath}`);
     const params = {};
     match.r.keys.forEach((k, i) => { params[k] = decodeURIComponent(match.m[i + 1]); });
-    const result = match.r.handler({ ...ctx, params });
+    const result = await match.r.handler({ ...ctx, params });
     return { status: result.status, body: { ok: true, data: result.data } };
   } catch (e) {
     if (e instanceof ApiError) {
@@ -551,6 +653,16 @@ function handle(ctx) {
         body: {
           ok: false,
           error: { code: e.code, message: e.message, ...(e.fields ? { fields: e.fields } : {}) }
+        }
+      };
+    }
+    // 上游数据源失败：把真实 HTTP 状态与上游错误原文交给配置页展示，不吞成 500
+    if (e && e.name === 'SourceError') {
+      return {
+        status: 502,
+        body: {
+          ok: false,
+          error: { code: 'UPSTREAM_ERROR', message: e.message, upstream_status: e.status || null }
         }
       };
     }

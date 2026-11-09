@@ -168,7 +168,7 @@ async function onRequest(req, res) {
       }
     }
     const identity = resolveIdentity(store, req.headers, env);
-    const result = handle({
+    const result = await handle({
       store,
       member: identity.member,
       tokenHash: identity.tokenHash,

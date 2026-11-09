@@ -115,7 +115,7 @@ API 原文：`/api/watchlists/:watchlistId/users/:userId PATCH: Update collabora
 | 服务端输入校验单独成层 | §2 AJV、§3 Input Validation | `app/server/validate.js` 纯函数层 + 统一 400 响应 |
 | 用户名唯一 + 密码摘要 | §6 `username UNIQUE / hashed_password` | `members.username` 唯一 + `scrypt` 摘要 + 会话令牌 |
 | **不采纳**：多对多「条目 ↔ 片单」 | §4 `watchlists_anime` | 采用一对多（条目归属唯一片单）。理由：多对多会让「私有片单的条目可见性」向全家庭目录传播，需额外一整套可见性推导；需求只要求片单内条目管理与跨片单筛选，一对多即可满足且不引入额外复杂度 |
-| **不采纳**：外部元数据 API（TMDB/Trakt/IGDB）、日历、通知、导入导出、播放进度同步、真实媒体文件 | §1/§2/§3 均有这些能力 | 需求明确「不上传、存储或播放真实 mp4/mp3 文件，只维护元数据」「不要偏离范围的额外复杂需求」；本项目不接任何外部 API，封面/资料链接只作为 URL 字符串保存，服务端绝不抓取 |
+| **改为采纳**：外部元数据数据源（仅检索 / 补全，不含播放链接） | 用户 2026-11-09 明确放宽原边界，要求「免费、可用性优先，合规状态不作为筛选条件，第三方爬虫镜像可用」 | 见 §9：服务端代理检索、平台可切换、凭证隔离；只写入元数据字段，绝不引入播放链接与真实媒体文件。日历 / 通知 / 导入导出 / 播放进度同步仍不采纳 |
 | **不采纳**：Redis/PostgreSQL/Celery 等多服务编排 | §1/§2 | 家庭规模、单进程、纯 JS JSON 存储即可，避免原生模块（金标准 C1） |
 
 ### 需求里「状态」一词的解释（有依据的判断）
@@ -124,3 +124,48 @@ API 原文：`/api/watchlists/:watchlistId/users/:userId PATCH: Update collabora
 §3/§5/§6 里 `status / watched_status` 都指**用户维度的观看状态**。
 因此本项目把「状态筛选」定义为「**当前登录成员**对该条目的 `待看 / 已看 / 未标记`」，
 不引入条目级别的额外状态字段。此为设计判断，已在 `DESIGN.md` 明示。
+
+---
+
+## 9. 外部数据源调研（2026-11-09，边界放宽后补做）
+
+用户明确把取舍改为「免费优先、可用性优先、合规状态不作为筛选条件、第三方爬虫镜像也可以」，
+因此 §8 里「不采纳外部元数据 API」的结论被覆盖。本节为重新检索与**实测**的结果。
+
+### 9.1 本机连通性实测（`curl` + Node 22 内置 `fetch`，2026-11-09）
+
+| 端点 | HTTP | 结论 |
+|---|---|---|
+| `movie.douban.com/j/subject_suggest?q=流浪地球` | 200 | 免费、无 key、直连可用 |
+| `m.douban.com/rexxar/api/v2/movie/1292052?for_mobile=1` | 200 | 免费、无 key；需 `Referer: m.douban.com/` |
+| `m.douban.com/rexxar/api/v2/tv/36540851?for_mobile=1` | 200 | 综艺《现在就出发 第二季》详情可返回 |
+| `movie.douban.com/j/search_subjects?type=tv&tag=综艺` | 200 | 综艺覆盖确认 |
+| `m.douban.com/j/subject_suggest` / `movie.douban.com/rexxar/...` | 404 / HTML | **单域名不能同时覆盖搜索与详情** → 需两个可填地址 |
+| `api.wmdb.tv/api/v1/movie/search?q=英雄本色&lang=Cn` | 200 | 中英双语镜像可用；第二次请求出现 SSL 偶发失败 |
+| `api.tvmaze.com/search/shows?q=breaking bad` | 200 | 免费、无 key、直连可用 |
+| `api.tmdb.org/3/movie/550`（无 key） | 401 | `status_code:7 Invalid API key` → **域名可达，只差免费凭证** |
+| `api.themoviedb.org/3/movie/550` | 000 超时 | 主域名不可达 |
+| `image.tmdb.org/t/p/w500/...` | 000 | 图片域名不可达 → 图片地址需可配置 |
+| `api.bgm.tv/...` | 000 超时 | 境内直连不通，排除 |
+
+> 「本机实测」是开发侧沙箱证据，**不等于 NAS 真机**；真机网络可达性按
+> `docs/VERIFICATION.md` G 节由客户验证。
+
+### 9.2 取舍
+
+| 结论 | 依据 | 本项目做法 |
+|---|---|---|
+| 默认源选豆瓣网页端 | 唯一同时满足免费 + 零注册 + 国内直连 + 中文电影/剧集/综艺/动画全覆盖 | `active=douban`，搜索 `subject_suggest` + 详情 `rexxar v2` |
+| 搜索与详情拆成两个可填地址 | 实测 `m/j` 404、`movie/rexxar` 返回 HTML | `baseUrl` + `detailBaseUrl` 双字段，第三方镜像填同一地址即可 |
+| 不绑定单一平台 | 免费镜像随时可能失效、TMDB 域名可达性因网络而异 | 5 个平台槽位 + 4 种协议适配器 + `custom` 兼容镜像 |
+| 合规状态不筛选，但风险如实写清 | 用户明确要求 | 文档与应用「关于」页如实提示改版 / 风控 / 稳定性风险，不阻塞功能 |
+| 仍排除播放链接与真实媒体 | 原项目硬边界未被放宽 | 聚合数据（返回播放链接）、阿里云智（企业资质）、猫眼（商务合同）全部排除 |
+| TMDB 需 Key、图片需反代 | 实测 401 / 图片域名 000 | `authMode` 可切 `api_key` / `bearer`，`imageBaseUrl` 可填反代 |
+
+### 9.3 真实联调结果（非模拟接口）
+
+服务端代理真实请求跑通「配置保存 → 测试连接 → 检索 → 一键补全」全链路，23 项断言全绿：
+豆瓣 `HTTP 200` / 样例「肖申克的救赎」/ 292ms；检索「流浪地球」4 条；
+补全落库为 `2019 / 导演郭帆 / 演员 28 人 / 封面 / 真实简介 / 豆瓣条目链接`；
+TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key`。
+凭证掩码、`lineup.json` 隔离、权限、启停、502 错误提示均通过。
