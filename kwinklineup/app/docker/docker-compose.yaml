@@ -14,13 +14,13 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: kwinklineup:1.0.2
+    image: kwinklineup:1.0.3
     container_name: kwinklineup-api
     restart: unless-stopped
     environment:
       - GATEWAY_PREFIX=/app/kwinklineup
       - SOCKET_PATH=/host/app.sock
-      - APP_VERSION=1.0.2
+      - APP_VERSION=1.0.3
       - DATA_DIR=/data
       - STATIC_DIR=/srv/www
       - SEED_DEMO=1

@@ -16,5 +16,14 @@
     "fpk": "kwinklineup_1.0.2_all_20261107.fpk",
     "commit": "95dbf05",
     "note": "修正 finalize-fpk.py 两层布局断言后重跑完整打包流水线"
+  },
+  {
+    "ts": "2026-11-09T10:26:49.159Z",
+    "appname": "kwinklineup",
+    "version": "1.0.3",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.3_all_20261109.fpk",
+    "commit": "0071f58",
+    "note": "接入免费影视元数据数据源与配置页"
   }
 ]
