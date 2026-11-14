@@ -239,8 +239,8 @@ kwinklineup/                         # 仓库根
 | 项目 | 用途 | 地址 |
 |---|---|---|
 | 官网 | 项目对外主页 | <https://blog.kwink.cn> |
-| Gitee 仓库 | 主远端（`origin`） | ⏳ 待用户提供，不臆造 URL <!-- GITEE_URL --> |
-| GitCode 仓库 | 镜像远端（`mirror`） | ⏳ 待用户提供，不臆造 URL <!-- GITCODE_URL --> |
+| Gitee 仓库 | 主远端（`origin`） | <https://gitee.com/cool_fashion_palace_2514978304/kwinklineup.git> | <!-- GITEE_URL -->
+| GitCode 仓库 | 镜像远端（`mirror`） | <https://gitcode.com/qq_38832318/kwinklineup.git> | <!-- GITCODE_URL -->
 
 > ⚠️ **待补事项（唯一未闭合项）**：按项目群铁律，仓库地址是每个项目专属的，
 > 必须向用户索取、以 `git remote -v` 为唯一事实来源，**绝不臆造、绝不跨项目复用**。

@@ -7,6 +7,9 @@
  *
  * ⚠️ 绝不臆造地址、绝不跨项目复用；没提供地址前两处都保持「待用户提供」。
  * ⚠️ 本脚本不执行 push，也不把任何 token 写进 URL。
+ * ⚠️ 文档/关于页用 HTTPS 可点击地址；git remote 按项目群 AGENTS.md §2
+ *    「remote URL 绝不含 token 明文、一律走 SSH」改用 git@host:<user>/<repo>.git
+ *    （SSH 部署密钥，凭证不落 .git/config）。两者指向同一仓库，不冲突。
  *
  *   node scripts/set-repo-urls.mjs --gitee https://gitee.com/<用户>/<仓库>.git \
  *                                  --gitcode https://gitcode.com/<用户>/<仓库>.git
@@ -61,13 +64,21 @@ links = links
 fs.writeFileSync(linksPath, links, 'utf8');
 
 // 3) 双远端（只配置，不推送）
-function setRemote(name, url) {
+// 文档里是可点击的 HTTPS 地址；remote 一律走 SSH 部署密钥（项目群 AGENTS.md §2）。
+// 两者指向同一仓库，不冲突；这样门禁 B7 与「URL 不含 token」两条规则同时满足。
+function toSsh(u) {
+  const m = /^https:\/\/(gitee\.com|gitcode\.com)\/([\w.-]+)\/([\w.-]+)$/.exec(u);
+  if (!m) return u; // 已是 git@host:... 形式，原样使用
+  return `git@${m[1]}:${m[2]}/${m[3].replace(/\.git$/, '')}.git`;
+}
+function setRemote(name, docUrl) {
+  const url = toSsh(docUrl);
   let existing = '';
   try { existing = execFileSync('git', ['remote', 'get-url', name], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
   catch { /* 尚未配置 */ }
   execFileSync('git', ['remote', existing ? 'set-url' : 'add', name, url], { cwd: ROOT, stdio: 'inherit' });
-  console.log(`  ${existing ? '更新' : '新增'} remote ${name} → ${url}`);
+  console.log(`  ${existing ? '更新' : '新增'} remote ${name} → ${url}  (SSH)`);
 }
 setRemote('origin', gitee);
 setRemote('mirror', gitcode);
-console.log('\n✅ 仓库地址已落位。请人工确认 git remote -v，并在发版时自行 push 双远端。');
+console.log('\n✅ 文档地址（HTTPS）与双远端（SSH）已落位；本脚本不执行 push。');
