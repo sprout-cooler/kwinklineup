@@ -38,6 +38,13 @@
   未手动选过时跟随系统主题，不写进 `lineup.json`、不随账号同步；
   操作层必须同时支持 `:hover` 与 `:focus-within`，触屏 `@media (hover: none)` 常驻；
   新增 `data-action` 必须同步加 switch case（现共 36 个）。设计契约见 `DESIGN.md` §10。
+- **封面与点击（1.0.7）**：示例数据封面是 `seed.js` 的 `placehold.co` 占位文字图，
+  **不是**电影海报，也不是「豆瓣源没有封面数据」；真实海报只在刷新 / 导入后写入 `cover_url`。
+  服务端 `baseHeaders()` 已有 `Referrer-Policy: no-referrer`，4 处外部封面 `<img>`
+  仍必须显式写 `referrerpolicy="no-referrer"`（防反向代理覆盖响应头），不得放宽 CSP；
+  豆瓣 URL 的 `sa_cv` / `sa_ct` 签名必须原样保留（剥掉只回 12 字节占位 PNG）。
+  `.cover-wrap` 是 `data-action="item-detail"` 的 `role="button" tabindex="0"` 区域，
+  新增内部元素时别破坏 `closest('[data-action]')` 的优先级（浮层按钮须先命中自身）。
 
 ## 3. 版本与产物
 

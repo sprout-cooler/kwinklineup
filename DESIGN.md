@@ -509,3 +509,34 @@ key / logout / info / grid / sliders / folder`）；`icon(name)` 生成 `<svg cl
 浏览器验证覆盖独立 TCP 与网关前缀两种形态下的亮暗主题切换、hover 浮层 `opacity 0 → 1`、
 详情 hero、窄屏常驻操作层、控制台 0 错误。
 真机（fnOS 桌面、局域网 IP、手机浏览器）按 `docs/VERIFICATION.md` I 组由客户执行。
+
+### 10.7 封面来源、Referrer 与「点击封面进详情」（1.0.7）
+
+**封面数据的三条来源互不混淆**（都只是 URL 字符串，服务端不请求、不下载、不缓存）：
+
+| 来源 | `cover_url` 内容 | 视觉 |
+|---|---|---|
+| `seed.js` 示例条目 | `https://placehold.co/300x450/<色>/f8fafc?text=<片名>` | 纯色底 + 英文片名文字图，**不是电影海报** |
+| 「从数据源添加」 | `META.toItemInput()` 把 `hit.coverUrl` 映射为 `cover_url` | 数据源返回的真实海报 |
+| 「刷新元数据」 | `applyRefresh()` → `mergeMetadata()`，`OVERWRITE` 含 `cover_url` | 覆盖示例占位图 |
+
+浏览器直连图片地址；加载失败走 `img.error` → `.broken` → `.cover-fallback`
+（片名前两字的渐变占位块）。
+
+**Referrer 契约**：`server.js` 的 `baseHeaders()` 自 1.0.0 起返回
+`Referrer-Policy: no-referrer`，所有跨站图片请求都不带 Referer。豆瓣图片域
+`qnmob3-sign.doubanio.com` 对本地 / NAS IP 的 Referer 返回 403，但本项目不会发送，
+实测封面可加载。1.0.7 在 `itemCard()`、`showItemDetail()`、数据源检索结果、刷新候选
+共 4 处 `<img>` 上显式写 `referrerpolicy="no-referrer"`，用途是**防止统一网关或用户反向代理
+覆盖 / 移除响应头**，不改变当前行为，也不放宽 CSP。豆瓣 URL 的 `sa_cv` / `sa_ct`
+签名必须原样保留（去掉只返回 12 字节占位 PNG）；实测签名 2 分钟内有效，
+**长期有效性未验证**，过期后走上述降级路径，重新刷新即可更新。
+
+**点击封面进详情契约**：`.cover-wrap` 带 `data-action="item-detail" data-id` +
+`role="button" tabindex="0"` + `aria-label` / `title`，CSS 给 `cursor: pointer`
+与 `:focus-visible` 焦点环。仍走全局 `document` click 委托：命中浮层按钮时
+`closest('[data-action]')` 先命中按钮本身，4 个操作按钮不受影响；命中浮层空白 /
+图片 / fallback / 角标时向上命中 `.cover-wrap` → `showItemDetail(id)`。
+新增 `keydown` 委托补 Enter / Space，仅当 `e.target === el` 时 `el.click()`，
+避免与浮层原生按钮的默认 click 重复触发。详情仍是应用内弹窗，不是独立页面；
+跳外链只发生在弹窗里的资料链接（`target="_blank" rel="noopener noreferrer"`）。

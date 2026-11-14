@@ -9,7 +9,7 @@
 ;    README 版本表与 package.json，禁止手工改回旧号复用。
 ; ⚠️ 本项目只保存元数据，容器内没有任何真实媒体文件，也没有 data-share 用户目录。
 appname=kwinklineup
-version=1.0.6
+version=1.0.7
 display_name=片单
 desc=家庭影视元数据片单：收藏与管理电影、剧集、纪录片、动画的标题、类型、年份、导演演员、简介、封面链接、资料链接与标签；支持家庭多用户、共享片单、个人待看/已看、评分与影评隔离。不上传、不存储、不播放真实媒体文件。
 source=thirdparty

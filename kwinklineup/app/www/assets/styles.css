@@ -263,7 +263,8 @@ label { display: block; font-size: 12.5px; color: var(--text-soft); margin: 10px
   transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
 }
 .item-card:hover, .item-card:focus-within { transform: translateY(-3px); box-shadow: var(--shadow-md); border-color: var(--border-strong); }
-.cover-wrap { position: relative; aspect-ratio: 2 / 3; background: var(--surface-3); overflow: hidden; }
+.cover-wrap { position: relative; aspect-ratio: 2 / 3; background: var(--surface-3); overflow: hidden; cursor: pointer; }
+.cover-wrap:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .cover-wrap img.cover { width: 100%; height: 100%; object-fit: cover; display: block; }
 .cover-wrap img.broken { display: none; }
 .cover-fallback {

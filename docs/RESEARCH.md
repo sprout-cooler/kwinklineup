@@ -238,3 +238,50 @@ TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key`。
 但**不改数据模型 / API 契约 / 权限矩阵**。落地细节见 `DESIGN.md` §10，
 真机验证项见 `docs/VERIFICATION.md` I 组。
 `docs/preview/ui-light.png` / `ui-dark.png` 是本地浏览器实拍，不是设计稿。
+
+### 10.4 封面可用性实测（2026-11-14，回答「是不是豆瓣源没有封面数据」）
+
+用户看到海报网格里全是纯色英文文字图，怀疑当前启用的豆瓣源不返回封面。逐层取证：
+
+**① 豆瓣接口确实返回封面。** `curl` 请求
+`m.douban.com/rexxar/api/v2/search/movie?q=星际穿越&count=3` → HTTP 200 / 2461 字节，
+3 条 `target` 全部带 `cover_url`，例如
+`https://qnmob3-sign.doubanio.com/view/photo/large/public/p2614988097.jpg?sa_cv=…&sa_ct=…`。
+详情适配器还额外回填 `cover_url` / `pic.large`。
+
+**② 字段链路完整。** `META.toItemInput()` 把 `hit.coverUrl` 映射为 `cover_url`；
+`validateItem()` 接受该字段；刷新 `applyRefresh()` → `mergeMetadata()` 的
+`OVERWRITE` 含 `cover_url`；`tests/unit/refresh.test.mjs:267` 断言刷新后写入新封面。
+
+**③ 图片 CDN 的 Referer 行为**（`curl`，同一张带签名的 `p2614988097.jpg`）：
+
+| Referer | HTTP / 响应 | 对应场景 |
+|---|---|---|
+| 不发送 | `200 image/jpeg 5848 B` | 本项目实际行为 |
+| `http://127.0.0.1:8787/` | `403 text/html 238 B` | 独立 TCP 形态若发送 Referer |
+| `http://192.168.1.10/app/kwinklineup/` | `403 text/html 238 B` | fnOS 网关 / 局域网 IP |
+| `https://m.douban.com/` | `200 image/jpeg 5848 B` | 豆瓣站内白名单 |
+
+**④ 但本项目不受影响。** `server.js:51` 自 1.0.0 起就在 `baseHeaders()` 返回
+`Referrer-Policy: no-referrer`；`curl -I` 实测响应头确认。浏览器实测中，
+**未加** `referrerpolicy` 的 `<img>` 也成功加载（`120×175`），说明浏览器确实没发 Referer。
+因此「防盗链挡住封面」不是本次现象的根因 —— 最初按 curl 403 作此推断属归因错误，已撤回。
+
+**⑤ 真正根因。** `kwinklineup/app/server/seed.js:33` 的 `cover()` 生成
+`https://placehold.co/300x450/<色>/f8fafc?text=<片名>`，示例条目用的是
+**纯色底 + 英文片名的占位文字图**，从未从豆瓣取过封面；`docs/preview/ui-light.png` 里
+Friends / Inception / YourName / Interstellar 等即是。执行「全局刷新元数据」
+或「从数据源添加」才会把真实海报 URL 写进 `cover_url`。
+
+**⑥ 附带发现（如实记录，不做超范围推断）**：
+
+- 剥掉 `sa_cv` / `sa_ct` 签名 → HTTP 200 但 `image/png` 仅 **12 字节**（1×1 占位图），签名必须原样保留。
+- 无签名的 `img1.doubanio.com` / `img9.doubanio.com/view/photo/...` 返回 `418`，
+  `qnmob3.doubanio.com` 隧道失败，不能替代签名 URL。
+- 约 2 分钟前抓取的旧签名仍返回 200；**小时 / 天级长期有效性未验证**，不写成结论。
+- `static.tvmaze.com` 无 Referer 返回 200；`image.tmdb.org` 本机 SSL 握手失败（与 §9 记录一致）。
+
+**落地取舍**：不是豆瓣源缺数据。1.0.7 给 4 处外部封面 `<img>` 显式声明
+`referrerpolicy="no-referrer"`，定位是**防止统一网关 / 用户反向代理覆盖响应头的双保险**，
+不是根因修复；另实现「点击封面进详情」。**示例封面是否改成真实海报属于数据内容取舍，
+未经用户拍板不擅自改动**（签名 URL 会过期，且会让初始数据依赖外网）。

@@ -298,14 +298,16 @@
     const typeLabel = labelOf(state.boot.enums.types, it.type);
     const tags = (it.tags || []).slice(0, 4)
       .map((t) => '<span class="tag">' + esc(t) + '</span>').join('');
+    const detailLabel = '查看《' + String(it.title) + '》详情';
     return '<article class="item-card">' +
-      '<div class="cover-wrap">' +
-      (cover ? '<img class="cover" src="' + esc(cover) + '" alt="' + esc(it.title) + ' 封面" loading="lazy">' : '') +
+      '<div class="cover-wrap" data-action="item-detail" data-id="' + esc(it.id) + '"' +
+      ' role="button" tabindex="0" aria-label="' + esc(detailLabel) + '" title="' + esc(detailLabel) + '">' +
+      (cover ? '<img class="cover" src="' + esc(cover) + '" alt="' + esc(it.title) + ' 封面" loading="lazy" referrerpolicy="no-referrer">' : '') +
       '<div class="cover-fallback">' + esc(String(it.title).slice(0, 2)) + '</div>' +
       '<span class="type-badge">' + esc(typeLabel) + '</span>' +
       (mine && mine.rating ? '<span class="score-badge">★ ' + esc(mine.rating) + '</span>' : '') +
       '<div class="card-overlay">' +
-      '<p class="overlay-synopsis">' + esc(it.synopsis || '暂无简介，点「详情」查看完整信息。') + '</p>' +
+      '<p class="overlay-synopsis">' + esc(it.synopsis || '暂无简介，点击封面查看完整信息。') + '</p>' +
       (tags ? '<div class="overlay-tags">' + tags + '</div>' : '') +
       '<div class="item-actions">' +
       '<button data-action="item-detail" data-id="' + esc(it.id) + '">详情</button>' +
@@ -410,7 +412,7 @@
     }).join('') || '<span class="muted">无</span>';
     const cover = safeUrl(it.cover_url);
     const poster = '<div class="detail-poster">' +
-      (cover ? '<img src="' + esc(cover) + '" alt="' + esc(it.title) + ' 封面">' : esc(String(it.title).slice(0, 2))) +
+      (cover ? '<img src="' + esc(cover) + '" alt="' + esc(it.title) + ' 封面" referrerpolicy="no-referrer">' : esc(String(it.title).slice(0, 2))) +
       '</div>';
     const chips = (it.tags || []).map((t) => '<span class="badge">' + esc(t) + '</span>').join('') +
       (mine ? '<span class="status-pill status-' + esc(mine.status) + '">' +
@@ -703,7 +705,7 @@
         const cover = safeUrl(it.coverUrl);
         return '<div class="source-result">' +
           '<div class="source-cover">' +
-          (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy">' : '<span>' + esc(String(it.title).slice(0, 2)) + '</span>') +
+          (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span>' + esc(String(it.title).slice(0, 2)) + '</span>') +
           '</div><div class="source-info"><h4>' + esc(it.title) + '</h4>' +
           '<p class="muted">' + esc(it.year || '年份未知') +
           (it.originalTitle ? ' · ' + esc(it.originalTitle) : '') +
@@ -781,7 +783,7 @@
         html += '<div class="source-results">' + pending.candidates.map((c) => {
           const cover = safeUrl(c.coverUrl);
           return '<div class="source-result"><div class="source-cover">' +
-            (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy">' :
+            (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' :
               '<span>' + esc(String(c.title).slice(0, 2)) + '</span>') +
             '</div><div class="source-info"><h4>' + esc(c.title) + '</h4>' +
             '<p class="muted">' + esc(c.year || '年份未知') +
@@ -926,6 +928,17 @@
   }
 
   /* ------------------------------------------------------------ 事件委托 */
+  /* 封面用 role="button" 的 div 承载点击（内部还要放浮层与按钮，不能嵌原生 button），
+   * 原生不响应键盘，这里补 Enter / Space；只处理焦点正好在封面本身的情况，
+   * 浮层里的原生按钮仍由浏览器自己触发 click，避免重复执行。 */
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target && e.target.closest && e.target.closest('[data-action][role="button"]');
+    if (!el || e.target !== el) return;
+    e.preventDefault();
+    el.click();
+  });
+
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-action]');
     if (!el) return;
