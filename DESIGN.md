@@ -442,3 +442,70 @@ kwinklineup/                        # 仓库根（布局 A：包目录在子目�
 上游失败 → `502 UPSTREAM_ERROR`（含真实原因与不含 query 的目标地址）；
 候选里找不到 `externalId` → `404`；条目缺标题 → `400` + `fields`；
 权限不足 → `403` / `404`。所有失败都只影响当前这一条，已成功写入的条目不会被回滚。
+
+---
+
+## 10. 前端界面架构（1.0.6 UI 现代化改版）
+
+用户拍板的方向是「**亮暗双主题**」+「**结构重构**」：允许重排 HTML 骨架与卡片渲染模板，
+但**不改数据模型、不改 API 契约、不改权限矩阵**（1.0.3 数据源、1.0.5 刷新功能零改动）。
+参考依据与取舍见 `docs/RESEARCH.md` §10。
+
+### 10.1 不破的硬约束
+
+| 约束 | 落点 |
+|---|---|
+| 零 npm 依赖 / 零构建 | `app/www/{index.html,assets/app.js,assets/styles.css}` 即产物，无框架、无打包器、无外部字体 / 图标库 |
+| 相对路径 | `API_BASE = new URL('api/', document.baseURI).href`；`<base href="__BASE_HREF__">` 由服务端按 `GATEWAY_PREFIX` 动态注入 |
+| CSP | `server.js` 仍是 `script-src 'self'` / `connect-src 'self'` / `base-uri 'self'`；**没有内联脚本、没有内联事件处理器**，统一事件委托 |
+| 局域网 IP 可用 | 只用 `localStorage` / `matchMedia`，不依赖 `crypto.subtle` / `clipboard` 等仅在安全上下文可用的 API |
+| 服务端占位符 | `__BASE_HREF__` / `__APP_VERSION__` 保持不动 |
+
+### 10.2 双主题
+
+- `styles.css` 的 `:root` 定义亮色变量（`--bg / --surface-* / --text* / --primary* / --border* / --shadow-* / --overlay-* / --want-* / --watched-* / --radius*` 等），
+  `[data-theme="dark"]` **同名覆盖**；组件不写死色值。`color-scheme` 同步设为 `light` / `dark`，原生控件配色一致。
+- `app.js` 的 `applyTheme(theme, persist)` 在 `<html data-theme="…">` 上切换，并同步把所有 `.theme-btn` 的
+  SVG 图标（`moon` / `sun`）、`title`、`aria-label` 一起更新；`toggleTheme()` 由 `data-action="theme-toggle"` 事件委托触发。
+- 偏好键 `THEME_KEY = 'kwinklineup.theme'` 存 `localStorage`；`preferredTheme()` 在未手动选过时跟随
+  `window.matchMedia('(prefers-color-scheme: dark)')`；存储不可用时静默降级为本次会话生效。
+- 入口顺序固定：`hydrateIcons(); applyTheme(preferredTheme(), false); boot();` —— 先注入图标再定主题再启动。
+- **不给 `body` 加背景色过渡**：切换瞬间变量已变而计算样式仍在动画中，会出现「深色组件 + 亮背景」割裂
+  （浏览器实测后已移除该 transition）。
+- 主题是**浏览器本地偏好**，不写进 `lineup.json`、不随账号同步；换设备 / 换浏览器不跟随是预期行为。
+
+### 10.3 图标系统
+
+`ICONS` 是冻结的内联 SVG path 常量表（`film / moon / sun / search / plus / refresh / users / database /
+key / logout / info / grid / sliders / folder`）；`icon(name)` 生成 `<svg class="icon">`，
+`hydrateIcons()` 把带 `data-icon` 的占位槽一次性填入并移除该属性。
+**不用 `<use href="#id">`**：`<base href>` 被服务端动态注入后，片段标识符会被解析到带前缀的地址而失效；
+也不引外部图标库 / 字体，避免离线与 CSP 问题。
+
+### 10.4 结构与渲染模板
+
+| 区域 | 结构 |
+|---|---|
+| 顶栏 | 品牌（小号）+ 居中 `.topbar-search` + `.topbar-actions` 图标按钮组（主题 / 关于 / 数据源 / 成员 / 改密 / 退出）；按钮 ID 与 `data-action` 全部保留 |
+| 侧栏 | 「我的片单」+ 方形新建按钮；`renderListNav()` 每个片单带 `folder` 图标、`.ln-name`、条目计数 |
+| 工具栏 | 胶囊筛选（类型 / 标签 / 状态 / 年份 / 排序 / 方向 / 重置）+ 第二行「从数据源添加」「全局刷新元数据」+ 结果计数；所有筛选控件 ID 不变 |
+| 卡片 | `itemCard()` 输出 `.cover-wrap`（封面 / 降级块 / `.type-badge` / `.score-badge` 评分 / `.card-overlay`）与 `.item-body`（标题 / 原名 / 年份·地区 / 个人状态） |
+| 详情 | `showItemDetail()` 输出 `.detail-hero`（海报 + `.detail-kicker` + 标题 + chips + 资料链接）+ `.detail-meta-grid` +「简介 / 我的记录 / 家庭聚合」三个 `.detail-section`；海报加载失败降级为片名前两字 |
+
+`index.html` 仍只有 1 个 `data-action` 事件委托入口；改版后静态检查确认 **36 个 `data-action` 全部有 switch case**、
+所有 `data-icon` 都在 `ICONS` 中定义、关键 ID 无缺失。登录页也放了浮动主题按钮，未登录时即可切换。
+
+### 10.5 可访问性与窄屏
+
+- 操作层同时响应 `:hover` 与 `:focus-within`，键盘 Tab 可达；按钮保留文字标签（详情 / 状态·影评 / 编辑 / 删除）。
+- `@media (hover: none)`：`.card-overlay` 常驻并收窄到底部，隐藏简介与标签但保留全部操作按钮。
+- `@media (max-width: 1080px)` 收窄搜索、隐藏排序；`@media (max-width: 860px)` 单列布局、搜索换行独占、详情 hero 纵向排列。
+- `@media (prefers-reduced-motion: reduce)` 关闭过渡与动画。
+- `data:` SVG favicon 消除浏览器默认 `favicon.ico` 请求产生的 404；CSP `img-src` 本就允许 `data:`，**未放宽任何 CSP 指令**。
+
+### 10.6 验证边界
+
+本地已验证：单测 / API 冒烟（含负向断言）/ 协议冒烟 / 结构门禁；
+浏览器验证覆盖独立 TCP 与网关前缀两种形态下的亮暗主题切换、hover 浮层 `opacity 0 → 1`、
+详情 hero、窄屏常驻操作层、控制台 0 错误。
+真机（fnOS 桌面、局域网 IP、手机浏览器）按 `docs/VERIFICATION.md` I 组由客户执行。

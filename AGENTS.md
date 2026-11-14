@@ -31,6 +31,13 @@
   `POST items/:id/refresh` 由服务端重新检索 + 拉详情，**绝不信任前端回传的元数据字段**；
   只用当前 `active` 且 `enabled` 的源，写入前再跑一次 `validateItem`；
   前端逐条串行调用，单条失败不影响其它条目。策略与契约见 `DESIGN.md` §9。
+- **前端 UI（1.0.6）**（用户拍板「亮暗双主题 + 结构重构」）：`app/www/` 保持零构建、零外部依赖；
+  颜色一律走 `:root` / `[data-theme="dark"]` 同名 CSS 变量，组件里不写死色值；
+  图标只用 `app.js` 的 `ICONS` 内联 SVG（不用 `<use href="#id">`，动态 `<base href>` 会让片段引用失效）；
+  不引外部字体 / 图标库、不加内联脚本、不放宽 CSP；主题偏好键 `kwinklineup.theme` 存 `localStorage`、
+  未手动选过时跟随系统主题，不写进 `lineup.json`、不随账号同步；
+  操作层必须同时支持 `:hover` 与 `:focus-within`，触屏 `@media (hover: none)` 常驻；
+  新增 `data-action` 必须同步加 switch case（现共 36 个）。设计契约见 `DESIGN.md` §10。
 
 ## 3. 版本与产物
 

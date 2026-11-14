@@ -43,5 +43,14 @@
     "fpk": "kwinklineup_1.0.5_all_20261114.fpk",
     "commit": "8d881eb",
     "note": ""
+  },
+  {
+    "ts": "2026-11-14T09:53:45.920Z",
+    "appname": "kwinklineup",
+    "version": "1.0.6",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.6_all_20261114.fpk",
+    "commit": "93455b7",
+    "note": "现代化 UI 改版：亮暗双主题、海报网格、详情 hero"
   }
 ]

@@ -1,13 +1,13 @@
 # 片单 · kwinklineup
 
-**当前版本：1.0.5**
+**当前版本：1.0.6**
 
 一个只维护**元数据**的家庭影视片单应用：收藏和管理电影、剧集、纪录片、动画的标题、类型、年份、导演/演员、简介、封面链接、资料链接与标签。
 
 > 🚫 **项目边界**：不上传、不存储、不抓取、不播放任何 mp4/mp3 等真实媒体文件。
 > 封面链接与资料链接只是 URL 字符串，服务端从不请求它们；前端图片加载失败时降级为 CSS 占位块。
 
-功能：片单创建/编辑/删除、影视条目管理、按类型/年份/标签/状态筛选与排序、家庭多用户与共享片单、协作者权限、每位成员私有的「待看/已看」+ 评分 + 影评（保留所属用户与记录时间）、基础数据校验、示例元数据。
+功能：片单创建/编辑/删除、影视条目管理、按类型/年份/标签/状态筛选与排序、家庭多用户与共享片单、协作者权限、每位成员私有的「待看/已看」+ 评分 + 影评（保留所属用户与记录时间）、基础数据校验、示例元数据、亮 / 暗双主题与海报优先的现代界面。
 
 ---
 
@@ -90,7 +90,7 @@ npm run build:fpk      # 自动递增版本 → 同步版本 → 编码统一 �
 | 文档 | 内容 |
 |---|---|
 | [`DESIGN.md`](DESIGN.md) | 数据模型、字段校验规则、权限矩阵、完整 API 契约、身份与双形态、示例数据 |
-| [`docs/RESEARCH.md`](docs/RESEARCH.md) | GitHub 同类项目（Yamtrack / MediaTracker / CineTrack / my-anime-watch-list 等）的真实取证与设计取舍 |
+| [`docs/RESEARCH.md`](docs/RESEARCH.md) | GitHub 同类项目（字段设计：Yamtrack / MediaTracker / CineTrack / my-anime-watch-list 等；界面参考：Yamtrack / Watcharr / Ryot）的真实取证与设计取舍 |
 | [`docs/VERIFICATION.md`](docs/VERIFICATION.md) | 可照做的真机验证项目清单 |
 
 ### 数据模型速览
@@ -125,6 +125,38 @@ families → members → sessions
 `GET api/sources/search`、`POST api/sources/import`（见上文「外部数据源」与 `DESIGN.md` §8）。
 刷新已有条目：`GET api/sources/refresh/plan`、`POST api/items/:id/refresh`（见下节与 `DESIGN.md` §9）。
 完整参数见 `DESIGN.md` §4 / §8 / §9。
+
+---
+
+## 现代化界面（1.0.6 新增）
+
+参考 GitHub 同类项目（Yamtrack / Watcharr / Ryot，真实截图与仓库取证见 `docs/RESEARCH.md` §10），
+把「大段文字卡片」改成**海报优先的高密度网格**，并提供**亮色 / 深色双主题**。用户拍板的方向是
+「亮暗双主题 + 结构重构」，**不改数据模型、不改 API 契约、不改权限矩阵**。
+
+| 项目 | 做法 |
+|---|---|
+| 双主题 | `:root` 定义亮色变量，`[data-theme="dark"]` 覆盖同名变量；顶栏 / 登录页的月牙·太阳按钮切换，偏好存 `localStorage`，未手动选过时跟随系统 `prefers-color-scheme` |
+| 图标 | 内联 SVG 常量表在启动时注入占位槽；不引外部字体 / 图标库，不用 `<use href="#id">`（`<base href>` 由服务端动态注入，片段引用会失效） |
+| 结构 | 顶栏「品牌 + 居中搜索 + 图标按钮组」、侧栏片单带图标与计数、胶囊筛选工具栏、海报网格 |
+| 卡片 | 正文只留标题 / 原名 / 年份·地区 / 个人状态；简介、标签、评分角标与操作按钮收进 hover / focus 浮层；触屏（`@media (hover: none)`）下浮层常驻，保证移动端可达 |
+| 详情 | 海报 + 标题 + 状态 chip + 资料链接 + 元数据网格 +「简介 / 我的记录 / 家庭聚合」分区的 hero 布局 |
+
+预览（本地浏览器实拍，非设计稿）：
+
+<p>
+  <img src="docs/preview/ui-light.png" alt="片单亮色主题" width="49%">
+  <img src="docs/preview/ui-dark.png" alt="片单深色主题" width="49%">
+</p>
+
+约束不变：零 npm 依赖、零构建步骤、无内联脚本、CSP 仍是 `connect-src 'self'`（未放宽任何指令）；
+所有 API 仍基于 `document.baseURI` 算相对路径，网关前缀 `/app/kwinklineup` 下同样可用；
+主题只用 `localStorage`，不依赖仅在安全上下文可用的浏览器 API（局域网 IP 可用）。
+主题是浏览器本地偏好，**不随账号同步**，换设备不跟随属预期行为。
+设计契约见 `DESIGN.md` §10，真机验证项见 `docs/VERIFICATION.md` I 组。
+
+> 亮色预览里第三张卡片鼠标正悬停，展示的就是 hover 操作浮层；封面加载失败时会按设计降级成 CSS 占位块。
+> 示例封面的 `placehold.co` 链接只是 URL 字符串，服务端从不请求它们。
 
 ---
 
@@ -254,7 +286,7 @@ kwinklineup/                         # 仓库根
 ├── deploy/                          # 独立 Docker 两份 compose（Linux / Windows）
 ├── scripts/                         # 打包、门禁、版本同步、产物修补、假网关
 ├── tests/                           # 单测 / API 冒烟 / 协议冒烟
-├── docs/{RESEARCH.md,VERIFICATION.md}
+├── docs/{RESEARCH.md,VERIFICATION.md,preview/}   # preview/ 为亮暗主题实拍图
 ├── releases/                        # 唯一产物落点（版本化 fpk + build-log.json）
 ├── DESIGN.md / AGENTS.md / README.md / package.json
 └── .gitattributes / .gitignore / .env.example
@@ -294,4 +326,5 @@ kwinklineup/                         # 仓库根
 | 1.0.2 | 修正产物修补脚本、SPA 无扩展名路由回落、网关非 ASCII 用户名容错；补齐协议层断言并重跑完整打包流水线 |
 | 1.0.3 | 放宽外部 API 边界，接入免费影视元数据数据源：豆瓣网页端 / WMDB 镜像 / TMDB / TVmaze / 自定义兼容镜像，服务端代理检索、测试连接、一键补全；新增数据源配置页（平台切换、接入地址与密钥、状态与错误提示、启停）；凭证独立文件 + 掩码隔离，admin 才可改配置。真实联调 23/23，单测 43 / API 67 / 协议 22 / 门禁全绿。详见「外部数据源」章节 |
 | 1.0.4 | 落位本项目专属 Gitee / GitCode 双远端地址，README「关于与仓库地址」与应用「关于」页同步；包内 `repo-links.js` 一并更新。官方扩展门禁 errors 清空，双远端首次推送。`set-repo-urls.mjs` 固化「文档 HTTPS / remote SSH」分离，`build-fpk.js` 的 push 提示改为取真实分支名 |
-| 1.0.5 | **当前交付版本**。新增「刷新本片单元数据 / 全局刷新元数据」两阶段批量刷新：高相似自动填充、不确定才弹窗确认；客观字段覆盖、标题永不改、标签只在为空时补齐。2026-11-14 复测发现 `movie.douban.com` 整域超时，豆瓣检索改为 rexxar 主通道 + `subject_suggest` 兼容回退。本地单测 60 / API 冒烟 77 / 协议 22 / 真实外网联调 11 项全绿，官方门禁 errors 清空。见 README「刷新已有条目的元数据」、`DESIGN.md` §9、`docs/VERIFICATION.md` H 组 |
+| 1.0.5 | 新增「刷新本片单元数据 / 全局刷新元数据」两阶段批量刷新：高相似自动填充、不确定才弹窗确认；客观字段覆盖、标题永不改、标签只在为空时补齐。2026-11-14 复测发现 `movie.douban.com` 整域超时，豆瓣检索改为 rexxar 主通道 + `subject_suggest` 兼容回退。本地单测 60 / API 冒烟 77 / 协议 22 / 真实外网联调 11 项全绿，官方门禁 errors 清空。见 README「刷新已有条目的元数据」、`DESIGN.md` §9、`docs/VERIFICATION.md` H 组 |
+| 1.0.6 | **当前交付版本**。现代化 UI 改版：亮 / 暗双主题（变量驱动、偏好记忆、系统主题跟随）、内联 SVG 图标、居中搜索 + 图标按钮顶栏、海报优先高密度网格、hover / focus 操作浮层（触屏常驻）、详情 hero 弹窗、`data:` SVG favicon。零依赖 / 零构建 / CSP / 相对路径 / API 契约全部不变，后端与数据模型零改动。GitHub 同类项目 UI 调研见 `docs/RESEARCH.md` §10，设计契约见 `DESIGN.md` §10，真机验证项见 `docs/VERIFICATION.md` I 组，预览图见 `docs/preview/`。本地单测 60 / API 冒烟 77 / 协议 22 / 结构门禁与官方门禁全绿；浏览器在独立 TCP 与网关前缀两种形态下复查亮暗主题、hover 浮层、详情 hero、窄屏常驻操作层，控制台 0 错误 |

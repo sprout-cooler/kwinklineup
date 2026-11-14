@@ -198,3 +198,43 @@ TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key`。
 修复后「测试连接 → 检索 → 自动刷新 → 确认候选 → 无结果弹窗」真实联调 11/11 通过。
 
 > 结论只覆盖**本机网络**。NAS 真机可达性仍按 `docs/VERIFICATION.md` G / H 组由客户验证。
+
+---
+
+## 10. 界面参考调研（2026-11-14，UI 现代化改版）
+
+用户要求「去 GitHub 搜索类似的项目，参考 UI 对现有项目 UI 做现代化改版」。
+检索方式：GitHub 仓库检索（复合 query 返回 0 条后拆成 `topic:watchlist stars:>500`、
+`media tracker in:name,description stars:>1000` 等简单检索式）+ 读取候选仓库 README 中的
+**真实界面截图**；仓库元数据再用 `api.github.com/repos/<owner>/<repo>` 逐条复核，避免凭印象写错名字。
+
+### 10.1 候选与取证（stars 为 2026-11-14 实测快照）
+
+| 仓库 | GitHub API 描述 | stars | README 截图里的界面特征 | 是否采纳 |
+|---|---|---|---|---|
+| [FuzzyGrim/Yamtrack](https://github.com/FuzzyGrim/Yamtrack) | `A self hosted media tracker.`（Python / Django） | 3823 | 深色图标侧栏；8 列高密度海报网格；封面评分角标；标题一行截断；紧凑顶部搜索 | **采纳**：海报密度、评分角标、图标侧栏 |
+| [sbondCo/Watcharr](https://github.com/sbondCo/Watcharr) | `Open source, self-hostable watched list for all your content ... modern and clean UI`（Go + SvelteKit） | 1601 | 亮 / 暗双主题；纯色底、无边框海报墙；顶部居中搜索；hover 才出现状态操作 | **采纳**：双主题、居中搜索、hover 操作层 |
+| [IgnisDa/ryot](https://github.com/IgnisDa/ryot) | `Roll your own tracker!`（TypeScript） | 3666 | 深色分组侧栏；详情页大海报 + 彩色状态 chip + tab + 演员头像横排 | **采纳**：详情 hero、状态 chip、内容分区 |
+| [jamcalli/Pulsarr](https://github.com/jamcalli/Pulsarr) | Plex watchlist 实时监控与自动获取（TypeScript） | 766 | 自动化配置 / 监控面板 | 不采纳：偏自动化，与「只存元数据」边界不符，UI 参考性低 |
+| [Tautulli/Tautulli](https://github.com/Tautulli/Tautulli) | Plex 播放统计与监控（Python） | 6640 | 表格 / 图表为主的监控界面 | 不采纳：偏统计监控，无海报墙 |
+
+> stars 仅用于判断项目活跃度，**不作为功能取舍依据**；本项目不复制任何代码或样式资源。
+
+### 10.2 归纳：本项目采纳 / 不采纳
+
+| 结论 | 依据 | 本项目做法 |
+|---|---|---|
+| 以海报为视觉主体，弱化边框与文字密度 | Yamtrack / Watcharr 海报墙 | `.items-grid` 改 `repeat(auto-fill, minmax(172px, 1fr))`；卡片正文只留标题 / 原名 / 年份·地区 / 个人状态 |
+| 操作藏进 hover / focus 浮层 | Watcharr hover 状态操作 | `.card-overlay` 渐变层放简介、标签与 4 个操作按钮；`:hover` / `:focus-within` 显示 |
+| 触屏不能依赖 hover | 参考项目多为桌面自托管场景 | `@media (hover: none)` 下浮层常驻（隐藏简介 / 标签，保留全部按钮） |
+| 亮 / 暗双主题是基础能力 | Watcharr 亮暗主题；Yamtrack / Ryot 的深色影院感 | `:root` 亮色变量 + `[data-theme="dark"]` 同名覆盖；`localStorage` 记忆 + 系统主题跟随 |
+| 详情页用 hero 而不是表单 | Ryot 大海报 + chip + 分区 | `showItemDetail()` 改 `.detail-hero` + 元数据网格 + 三个 `.detail-section` |
+| **不采纳**：引入前端框架 / 图标库 / 外部字体 | 参考项目分别用 Django 模板、SvelteKit、React | 保持零 npm 依赖、零构建，图标用 `app.js` 内联 SVG 常量表 |
+| **不采纳**：无限滚动、拖拽排序、看板 / 日历视图 | 超出「片单元数据」需求 | 保留现有分页与筛选排序，API 契约不变 |
+
+### 10.3 用户拍板的方向
+
+交互选项中用户选 **「C 亮暗双主题」** + **「结构重构」**：允许重排 HTML 骨架与卡片渲染模板，
+但**不改数据模型 / API 契约 / 权限矩阵**。落地细节见 `DESIGN.md` §10，
+真机验证项见 `docs/VERIFICATION.md` I 组。
+`docs/preview/ui-light.png` / `ui-dark.png` 是本地浏览器实拍，不是设计稿。

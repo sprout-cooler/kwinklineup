@@ -9,6 +9,66 @@
 
   const API_BASE = new URL('api/', document.baseURI).href;
   const TOKEN_KEY = 'kwinklineup.token';
+  const THEME_KEY = 'kwinklineup.theme';
+
+  /* 内联 SVG 图标：不用 <use href="#id">，避免 <base href> 被动态注入后片段引用失效。
+   * 不引外部字体 / 图标库，保持零依赖与 CSP script-src 'self'。 */
+  const ICONS = Object.freeze({
+    film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+    moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    refresh: '<path d="M20 11a8 8 0 0 0-14-5L4 8M4 4v4h4M4 13a8 8 0 0 0 14 5l2-2M20 20v-4h-4"/>',
+    users: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.8M18 14a6 6 0 0 1 3 6"/>',
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9 2 2-2 2 1.5 1.5-2 2L18 9l-2 2"/>',
+    logout: '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 8l4 4-4 4M18 12H9"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
+  });
+  function icon(name) {
+    return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (ICONS[name] || '') + '</svg>';
+  }
+  function hydrateIcons() {
+    document.querySelectorAll('[data-icon]').forEach((slot) => {
+      slot.innerHTML = icon(slot.dataset.icon);
+      slot.removeAttribute('data-icon');
+    });
+  }
+
+  /* 亮 / 暗双主题：偏好存 localStorage（局域网 IP 下同样可用，不依赖安全上下文 API）。
+   * 未手动选过时跟随系统 prefers-color-scheme；切换后立即写回并更新所有主题按钮。 */
+  function preferredTheme() {
+    let saved = '';
+    try { saved = localStorage.getItem(THEME_KEY) || ''; } catch { /* 隐私模式可能禁用存储 */ }
+    if (saved === 'dark' || saved === 'light') return saved;
+    try {
+      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } catch { return 'light'; }
+  }
+  function applyTheme(theme, persist) {
+    const t = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    const name = t === 'dark' ? 'sun' : 'moon';
+    const title = t === 'dark' ? '切换到亮色主题' : '切换到深色主题';
+    document.querySelectorAll('.theme-btn').forEach((btn) => {
+      const slot = btn.querySelector('.icon-slot');
+      if (slot) slot.innerHTML = icon(name);
+      btn.title = title;
+      btn.setAttribute('aria-label', title);
+    });
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, t); } catch { /* 隐私模式忽略，本次会话仍生效 */ }
+    }
+  }
+  function toggleTheme() {
+    applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark', true);
+  }
 
   const state = {
     boot: null, token: null, lists: [], tags: [], items: [], my: {},
@@ -203,8 +263,9 @@
     nav.innerHTML = state.lists.map((l) => {
       const canManage = state.boot.member.role === 'admin' || l.owner_id === state.boot.member.id;
       return '<div class="list-nav-item' + (state.activeListId === l.id ? ' is-active' : '') + '">' +
-        '<button class="ln-title" data-action="list-select" data-id="' + esc(l.id) + '" style="border:0;background:transparent;padding:0;width:100%;text-align:left">' +
-        '<span>' + esc(l.title) + '</span><span class="badge">' + l.item_count + '</span></button>' +
+        '<button class="ln-title" data-action="list-select" data-id="' + esc(l.id) + '">' +
+        '<span class="ln-name"><span class="nav-icon">' + icon('folder') + '</span>' + esc(l.title) + '</span>' +
+        '<span class="badge">' + l.item_count + '</span></button>' +
         '<span class="ln-meta"><span class="badge ' + (l.visibility === 'shared' ? 'badge-shared' : 'badge-private') + '">' +
         (l.visibility === 'shared' ? '共享' : '私有') + '</span> · ' + esc(l.owner_name) + ' · 我的权限 ' + esc(l.my_role || '家庭成员') + '</span>' +
         (canManage ? '<span class="ln-actions">' +
@@ -235,32 +296,30 @@
     const stLabel = st === 'want' ? '待看' : st === 'watched' ? '已看' : '未标记';
     const cover = safeUrl(it.cover_url);
     const typeLabel = labelOf(state.boot.enums.types, it.type);
-    const links = (it.reference_links || []).map((r) => {
-      const u = safeUrl(r.url);
-      return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(r.label || '资料') + '</a>' : '';
-    }).join('');
+    const tags = (it.tags || []).slice(0, 4)
+      .map((t) => '<span class="tag">' + esc(t) + '</span>').join('');
     return '<article class="item-card">' +
       '<div class="cover-wrap">' +
       (cover ? '<img class="cover" src="' + esc(cover) + '" alt="' + esc(it.title) + ' 封面" loading="lazy">' : '') +
       '<div class="cover-fallback">' + esc(String(it.title).slice(0, 2)) + '</div>' +
       '<span class="type-badge">' + esc(typeLabel) + '</span>' +
-      '</div>' +
-      '<div class="item-body">' +
-      '<h3 class="item-title">' + esc(it.title) + '</h3>' +
-      (it.original_title && it.original_title !== it.title ? '<p class="item-original">' + esc(it.original_title) + '</p>' : '') +
-      '<div class="item-meta">' + esc(it.year || '年份未填') + ' · ' + esc(it.region || '地区未填') + ' · ' + esc(it.director || '导演未填') + '</div>' +
-      '<p class="item-synopsis">' + esc(it.synopsis || '暂无简介') + '</p>' +
-      '<div class="tags">' + (it.tags || []).map((t) => '<span class="tag">' + esc(t) + '</span>').join('') + '</div>' +
-      (links ? '<div class="link-list">' + links + '</div>' : '') +
-      '<div class="my-line"><span class="status-pill status-' + st + '">' + stLabel + '</span>' +
-      (mine && mine.rating ? '<span class="rating">★ ' + mine.rating + '/10</span>' : '') +
-      (mine && mine.review ? '<span class="muted">已写影评</span>' : '') + '</div>' +
+      (mine && mine.rating ? '<span class="score-badge">★ ' + esc(mine.rating) + '</span>' : '') +
+      '<div class="card-overlay">' +
+      '<p class="overlay-synopsis">' + esc(it.synopsis || '暂无简介，点「详情」查看完整信息。') + '</p>' +
+      (tags ? '<div class="overlay-tags">' + tags + '</div>' : '') +
       '<div class="item-actions">' +
       '<button data-action="item-detail" data-id="' + esc(it.id) + '">详情</button>' +
       '<button data-action="item-my" data-id="' + esc(it.id) + '">状态 / 影评</button>' +
       '<button data-action="item-edit" data-id="' + esc(it.id) + '">编辑</button>' +
       '<button data-action="item-delete" data-id="' + esc(it.id) + '">删除</button>' +
-      '</div></div></article>';
+      '</div></div></div>' +
+      '<div class="item-body">' +
+      '<h3 class="item-title">' + esc(it.title) + '</h3>' +
+      (it.original_title && it.original_title !== it.title ? '<p class="item-original">' + esc(it.original_title) + '</p>' : '') +
+      '<div class="item-meta">' + esc(it.year || '年份未填') + ' · ' + esc(it.region || '地区未填') + '</div>' +
+      '<div class="my-line"><span class="status-pill status-' + st + '">' + stLabel + '</span>' +
+      (mine && mine.review ? '<span class="muted">已写影评</span>' : '') + '</div>' +
+      '</div></article>';
   }
 
   function renderItems() {
@@ -349,35 +408,50 @@
       const u = safeUrl(r.url);
       return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(r.label || '资料') + '</a>' : '';
     }).join('') || '<span class="muted">无</span>';
+    const cover = safeUrl(it.cover_url);
+    const poster = '<div class="detail-poster">' +
+      (cover ? '<img src="' + esc(cover) + '" alt="' + esc(it.title) + ' 封面">' : esc(String(it.title).slice(0, 2))) +
+      '</div>';
+    const chips = (it.tags || []).map((t) => '<span class="badge">' + esc(t) + '</span>').join('') +
+      (mine ? '<span class="status-pill status-' + esc(mine.status) + '">' +
+        esc(labelOf(state.boot.enums.statuses, mine.status)) + '</span>' : '');
+    const meta = [
+      ['原名', it.original_title], ['类型', labelOf(state.boot.enums.types, it.type)],
+      ['年份', it.year], ['地区', it.region], ['导演 / 主创', it.director],
+      ['演员', (it.cast || []).join('、')], ['所属片单', it.list_title],
+      ['录入者', it.created_by_name], ['录入时间', fmtTime(it.created_at)],
+      ['更新时间', fmtTime(it.updated_at)]
+    ].map((row) => '<div>' + esc(row[0]) + '：<b>' + esc(row[1] || '—') + '</b></div>').join('');
+    const myRecord = mine
+      ? '<p>状态：<b>' + esc(labelOf(state.boot.enums.statuses, mine.status)) + '</b>' +
+        (mine.rating ? ' · 评分 <b>' + esc(mine.rating) + '/10</b>' : '') + '</p>' +
+        '<p>影评：' + esc(mine.review || '（未写）') + '</p>' +
+        '<p class="muted">首次记录 ' + esc(fmtTime(mine.created_at)) + ' · 最近编辑 ' + esc(fmtTime(mine.updated_at)) + '</p>'
+      : '<p class="muted">尚未标记。</p>';
+    const stats = [
+      ['待看', s.want], ['已看', s.watched], ['评分人数', s.rated_count],
+      ['平均分', s.average_rating === null ? '—' : s.average_rating]
+    ].map((row) => '<div class="detail-stat"><span>' + esc(row[0]) + '</span><b>' + esc(row[1]) + '</b></div>').join('');
     openDialog({
-      title: it.title, wide: true,
-      body: '<div class="form-row"><div>' +
-        '<p><b>原名：</b>' + esc(it.original_title || '—') + '</p>' +
-        '<p><b>类型：</b>' + esc(labelOf(state.boot.enums.types, it.type)) + '</p>' +
-        '<p><b>年份：</b>' + esc(it.year || '—') + '</p>' +
-        '<p><b>地区：</b>' + esc(it.region || '—') + '</p>' +
-        '<p><b>导演/主创：</b>' + esc(it.director || '—') + '</p>' +
-        '<p><b>演员：</b>' + esc((it.cast || []).join('、') || '—') + '</p>' +
-        '<p><b>标签：</b>' + esc((it.tags || []).join('、') || '—') + '</p>' +
-        '</div><div>' +
-        '<p><b>所属片单：</b>' + esc(it.list_title || '—') + '</p>' +
-        '<p><b>录入者：</b>' + esc(it.created_by_name || '—') + '</p>' +
-        '<p><b>录入时间：</b>' + esc(fmtTime(it.created_at)) + '</p>' +
-        '<p><b>更新时间：</b>' + esc(fmtTime(it.updated_at)) + '</p>' +
-        '<p><b>封面链接：</b><span class="muted">' + esc(it.cover_url || '—') + '</span></p>' +
-        '<p><b>资料链接：</b></p><div class="link-list">' + links + '</div>' +
+      title: '影片详情', wide: true,
+      body: '<div class="detail-hero">' + poster +
+        '<div class="detail-hero-main">' +
+        '<p class="detail-kicker">' + esc(labelOf(state.boot.enums.types, it.type)) + ' · ' + esc(it.year || '年份未填') + '</p>' +
+        '<h3 class="detail-title">' + esc(it.title) + '</h3>' +
+        (chips ? '<div class="detail-chips">' + chips + '</div>' : '') +
+        '<div class="link-list">' + links + '</div>' +
         '</div></div>' +
-        '<p><b>简介：</b><br>' + esc(it.synopsis || '暂无') + '</p><hr class="hr">' +
-        '<h4>我的记录（仅本人可见）</h4>' +
-        (mine ? '<p>状态：<b>' + esc(labelOf(state.boot.enums.statuses, mine.status)) + '</b>' +
-          (mine.rating ? ' · 评分 <b>' + mine.rating + '/10</b>' : '') + '</p>' +
-          '<p>影评：' + esc(mine.review || '（未写）') + '</p>' +
-          '<p class="muted">首次记录 ' + esc(fmtTime(mine.created_at)) + ' · 最近编辑 ' + esc(fmtTime(mine.updated_at)) + '</p>'
-          : '<p class="muted">尚未标记。</p>') +
-        '<hr class="hr"><h4>家庭聚合（不含成员归属）</h4>' +
-        '<p class="muted">待看 ' + s.want + ' 人 · 已看 ' + s.watched + ' 人 · ' +
-        s.rated_count + ' 人评分 · 平均分 ' + (s.average_rating === null ? '—' : s.average_rating) + '</p>'
+        '<div class="detail-meta-grid">' + meta + '</div>' +
+        '<div class="detail-section"><h4 class="detail-section-title">简介</h4>' +
+        '<p class="detail-synopsis">' + esc(it.synopsis || '暂无简介') + '</p></div>' +
+        '<div class="detail-section"><h4 class="detail-section-title">我的记录（仅本人可见）</h4>' + myRecord + '</div>' +
+        '<div class="detail-section"><h4 class="detail-section-title">家庭聚合（不含成员归属）</h4>' +
+        '<div class="detail-stat-row">' + stats + '</div></div>'
     });
+    const posterImg = $('dialog-root').querySelector('.detail-poster img');
+    if (posterImg) posterImg.addEventListener('error', () => {
+      posterImg.parentElement.textContent = String(it.title).slice(0, 2);
+    }, { once: true });
   }
 
   async function showMyDialog(id) {
@@ -859,6 +933,7 @@
     const id = el.dataset.id;
     try {
       switch (a) {
+        case 'theme-toggle': toggleTheme(); break;
         case 'dialog-close': {
           if (refreshUi && refreshUi.running) refreshUi.running = false;
           const r = $('dialog-root'); r.innerHTML = ''; break;
@@ -1057,5 +1132,7 @@
     } catch (err) { $('login-error').textContent = errText(err); }
   });
 
+  hydrateIcons();
+  applyTheme(preferredTheme(), false);
   boot();
 })();
