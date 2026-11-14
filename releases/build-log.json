@@ -34,5 +34,14 @@
     "fpk": "kwinklineup_1.0.4_all_20261114.fpk",
     "commit": "91de592",
     "note": "落位 Gitee / GitCode 双远端地址，包内关于页同步"
+  },
+  {
+    "ts": "2026-11-14T09:14:37.644Z",
+    "appname": "kwinklineup",
+    "version": "1.0.5",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.5_all_20261114.fpk",
+    "commit": "8d881eb",
+    "note": ""
   }
 ]

@@ -16,6 +16,10 @@
     filters: { q: '', type: '', tag: '', status: '', yearFrom: '', yearTo: '', sort: 'created_at', order: 'desc' }
   };
 
+  /* 批量刷新任务状态：模块级单例，同一时间只允许一个任务在跑 */
+  let refreshUi = null;
+  const REFRESH_DELAY = 140; // 每条之间的间隔（毫秒），降低触发上游风控的概率
+
   const $ = (id) => document.getElementById(id);
   function esc(v) {
     return String(v === undefined || v === null ? '' : v)
@@ -87,22 +91,26 @@
       '<button type="button" class="btn" data-action="dialog-close">关闭</button>' +
       (opts.submitText ? '<button type="submit" class="btn btn-primary">' + esc(opts.submitText) + '</button>' : '') +
       '</div></form></div></div>';
-    const close = () => { root.innerHTML = ''; };
+    const close = () => {
+      // 关闭进度弹窗要立刻停掉后台逐条刷新，避免用户以为停了但还在写库
+      if (refreshUi && refreshUi.running) refreshUi.running = false;
+      root.innerHTML = '';
+    };
     const form = root.querySelector('#dlg-form');
     const errEl = root.querySelector('#dlg-error');
     root.querySelector('.dialog-backdrop').addEventListener('click', (e) => {
       if (e.target.classList.contains('dialog-close') || e.target.classList.contains('dialog-backdrop')) close();
     });
-    if (opts.onSubmit) {
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const btn = form.querySelector('[type="submit"]');
-        if (btn) btn.disabled = true;
-        try { await opts.onSubmit(new FormData(form), close); }
-        catch (err) { if (errEl) errEl.textContent = errText(err); else toast(errText(err), true); }
-        finally { if (btn) btn.disabled = false; }
-      });
-    }
+    // 没有 onSubmit 的弹窗也必须拦住回车提交，否则浏览器会跳走刷新整页
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!opts.onSubmit) return;
+      const btn = form.querySelector('[type="submit"]');
+      if (btn) btn.disabled = true;
+      try { await opts.onSubmit(new FormData(form), close); }
+      catch (err) { if (errEl) errEl.textContent = errText(err); else toast(errText(err), true); }
+      finally { if (btn) btn.disabled = false; }
+    });
     return close;
   }
   function dialogErr() { return '<p id="dlg-error" class="form-error" role="alert"></p>'; }
@@ -216,7 +224,9 @@
       (l.visibility === 'shared' ? 'badge-shared' : 'badge-private') + '">' +
       (l.visibility === 'shared' ? '家庭共享' : '仅自己') + '</span></h2><p>' + esc(l.description || '暂无描述') +
       ' · 创建者 ' + esc(l.owner_name) + ' · 我的权限 ' + esc(l.my_role || '家庭成员') + '</p></div>' +
-      '<button class="btn btn-primary btn-sm" data-action="item-new">＋ 添加条目</button>';
+      '<div class="banner-actions">' +
+      '<button class="btn btn-ghost btn-sm" data-action="refresh-list" title="自动刷新本片单内可编辑条目的元数据">⟳ 刷新本片单元数据</button>' +
+      '<button class="btn btn-primary btn-sm" data-action="item-new">＋ 添加条目</button></div>';
   }
 
   function itemCard(it) {
@@ -633,6 +643,214 @@
     });
   }
 
+  /* ------------------------------------------------ 已有条目元数据批量刷新
+   * 流程：plan（不发外部请求）→ 逐条调 items/:id/refresh → 服务端自动判定。
+   * 只有返回 ambiguous 时才停下来弹候选给用户；其余条目静默完成。
+   * 每条之间留 REFRESH_DELAY，连续 3 次失败自动中止，随时可点「中止」或关弹窗。
+   */
+  function refreshStats() {
+    const s = refreshUi.stats;
+    return '自动填充 ' + s.applied + ' · 手动确认 ' + s.confirmed +
+      ' · 无变化 ' + s.unchanged + ' · 跳过 ' + s.skipped + ' · 失败 ' + s.failed;
+  }
+
+  async function startRefresh(scope) {
+    if (refreshUi && refreshUi.running) { toast('已有刷新任务在进行中', true); return; }
+    if (scope === 'list' && !state.activeListId) { toast('请先选中一个片单', true); return; }
+    const p = new URLSearchParams({ scope });
+    if (scope === 'list') p.set('listId', state.activeListId);
+    let plan;
+    try { plan = await api('sources/refresh/plan?' + p.toString()); }
+    catch (e) { toast(errText(e), true); return; }
+    if (!plan.source || !plan.source.enabled || !plan.source.hasBaseUrl) {
+      toast('当前数据源未启用或未填接入地址，请先到「数据源」配置', true); return;
+    }
+    if (!plan.items.length) { toast('没有可刷新的条目（需具备编辑权限）', true); return; }
+    refreshUi = {
+      running: true, busy: false, scope, queue: plan.items, index: 0,
+      stats: { applied: 0, confirmed: 0, unchanged: 0, skipped: 0, failed: 0 },
+      errors: [], log: [], pending: null, current: null, retryQ: '',
+      consecutiveFailures: 0, aborted: '', source: plan.source, truncated: plan.truncated
+    };
+    openDialog({
+      title: scope === 'all' ? '全局刷新元数据' : '刷新本片单元数据',
+      wide: true,
+      body: '<div id="refresh-root"></div>',
+      extra: '<button type="button" class="btn" data-action="refresh-stop">中止</button>'
+    });
+    renderRefresh();
+    processNext();
+  }
+
+  function renderRefresh() {
+    const root = $('refresh-root');
+    if (!root || !refreshUi) return;
+    const ui = refreshUi;
+    const done = Math.min(ui.index, ui.queue.length);
+    const total = ui.queue.length;
+    const pct = total ? Math.round(done / total * 100) : 100;
+    const pending = ui.pending;
+    let html =
+      '<p class="muted">仅使用当前启用的数据源 <b>' + esc(ui.source.id) + '</b>；' +
+      '自动匹配成功的条目直接更新，只有不确定的条目才会请你确认。' +
+      (ui.truncated ? ' 条目数超过单次上限，已截断。' : '') + '</p>' +
+      '<div class="refresh-progress"><div class="refresh-bar"><span style="width:' + pct + '%"></span></div>' +
+      '<b>' + done + ' / ' + total + '</b></div>' +
+      '<p class="refresh-stats">' + esc(refreshStats()) + '</p>' +
+      (ui.aborted ? '<p class="refresh-aborted">' + esc(ui.aborted) + '</p>' : '');
+
+    if (pending) {
+      html += '<div class="refresh-pending"><h4>需要你确认：' + esc(pending.item.title) +
+        (pending.item.year ? ' (' + esc(pending.item.year) + ')' : '') + '</h4>' +
+        '<p class="refresh-reason">' + esc(pending.reason) + '</p>';
+      if (pending.candidates.length) {
+        html += '<div class="source-results">' + pending.candidates.map((c) => {
+          const cover = safeUrl(c.coverUrl);
+          return '<div class="source-result"><div class="source-cover">' +
+            (cover ? '<img src="' + esc(cover) + '" alt="" loading="lazy">' :
+              '<span>' + esc(String(c.title).slice(0, 2)) + '</span>') +
+            '</div><div class="source-info"><h4>' + esc(c.title) + '</h4>' +
+            '<p class="muted">' + esc(c.year || '年份未知') +
+            (c.originalTitle ? ' · ' + esc(c.originalTitle) : '') +
+            (c.yearOk ? '' : ' · 年份不一致') + '</p></div>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="refresh-pick" data-id="' +
+            esc(c.externalId) + '">采用</button></div>';
+        }).join('') + '</div>';
+      } else {
+        html += '<p class="muted">没有可用候选，可以换个关键词重试。</p>';
+      }
+      html += '<div class="refresh-actions">' +
+        '<input id="refresh-q" maxlength="80" placeholder="换个关键词重试">' +
+        '<button type="button" class="btn btn-sm" data-action="refresh-retry">重新检索</button>' +
+        '<button type="button" class="btn btn-sm" data-action="refresh-skip">跳过此条</button>' +
+        '</div></div>';
+    } else if (ui.current && ui.running) {
+      html += '<p class="refresh-current">正在处理：' + esc(ui.current.title) +
+        (ui.current.year ? ' (' + esc(ui.current.year) + ')' : '') + ' …</p>';
+    }
+
+    if (!ui.running) {
+      html += '<div class="refresh-summary"><h4>刷新结束</h4><p>' + esc(refreshStats()) + '</p>' +
+        (ui.errors.length ? '<ul>' + ui.errors.slice(-8).map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+        '<p class="muted">已完成的写入会保留；未处理的条目未做任何改动。</p></div>';
+    }
+    if (ui.log.length) {
+      html += '<div class="refresh-log">' + ui.log.slice(-6).map((x) => '<div>' + esc(x) + '</div>').join('') + '</div>';
+    }
+    root.innerHTML = html;
+    root.querySelectorAll('img').forEach((img) => {
+      img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true });
+    });
+    const qInput = root.querySelector('#refresh-q');
+    if (qInput) qInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); retryRefresh(); }
+    });
+    const stopBtn = document.querySelector('#dialog-root [data-action="refresh-stop"]');
+    if (stopBtn) stopBtn.disabled = !ui.running;
+  }
+
+  function advanceRefresh() {
+    if (!refreshUi) return;
+    refreshUi.index++;
+    refreshUi.current = null;
+    refreshUi.pending = null;
+    renderRefresh();
+    setTimeout(() => { processNext(); }, REFRESH_DELAY);
+  }
+
+  async function processNext() {
+    const ui = refreshUi;
+    if (!ui || !ui.running || ui.busy) return;
+    if (!$('refresh-root')) { ui.running = false; return; } // 弹窗被关闭 → 自然中止
+    if (ui.index >= ui.queue.length) {
+      ui.running = false; ui.current = null; ui.pending = null;
+      renderRefresh();
+      try { await refreshAll(); } catch { /* 写入已完成，界面重载失败不影响结果 */ }
+      toast('刷新完成：' + refreshStats());
+      return;
+    }
+    ui.busy = true;
+    const it = ui.queue[ui.index];
+    ui.current = it;
+    renderRefresh();
+    const body = ui.retryQ ? { q: ui.retryQ } : {};
+    ui.retryQ = '';
+    try {
+      const d = await api('items/' + encodeURIComponent(it.id) + '/refresh', { method: 'POST', body });
+      ui.consecutiveFailures = 0;
+      if (d.status === 'applied') {
+        if (d.changes && d.changes.length) {
+          ui.stats.applied++;
+          ui.log.push('✓ ' + it.title + '：更新 ' + d.changes.length + ' 个字段');
+        } else {
+          ui.stats.unchanged++;
+          ui.log.push('– ' + it.title + '：元数据无变化');
+        }
+        advanceRefresh();
+      } else {
+        // 唯一需要用户介入的分支：不写入、不推进，等确认
+        ui.pending = { item: it, q: d.q, reason: d.reason, candidates: d.candidates || [] };
+        renderRefresh();
+      }
+    } catch (e) {
+      const why = errText(e);
+      ui.stats.failed++;
+      ui.errors.push(it.title + '：' + why);
+      ui.log.push('✗ ' + it.title + '：' + why);
+      ui.consecutiveFailures++;
+      if (ui.consecutiveFailures >= 3) {
+        ui.aborted = '连续 3 次请求失败（数据源不可用或触发限流），已自动中止。请到「数据源」测试连接后再试。';
+        ui.running = false; ui.current = null; ui.pending = null;
+        renderRefresh();
+      } else advanceRefresh();
+    } finally { ui.busy = false; }
+  }
+
+  async function confirmRefresh(externalId) {
+    const ui = refreshUi;
+    if (!ui || !ui.pending || ui.busy) return;
+    ui.busy = true;
+    const p = ui.pending;
+    try {
+      const d = await api('items/' + encodeURIComponent(p.item.id) + '/refresh', {
+        method: 'POST', body: { q: p.q, externalId }
+      });
+      if (d.status === 'applied') {
+        ui.stats.confirmed++;
+        ui.log.push('✓ ' + p.item.title + '：按你选中的候选更新');
+      } else {
+        ui.stats.failed++;
+        ui.errors.push(p.item.title + '：确认后仍未写入');
+      }
+      ui.consecutiveFailures = 0;
+    } catch (e) {
+      ui.stats.failed++;
+      ui.errors.push(p.item.title + '：' + errText(e));
+      ui.log.push('✗ ' + p.item.title + '：' + errText(e));
+    } finally { ui.busy = false; }
+    advanceRefresh();
+  }
+
+  function skipRefresh() {
+    const ui = refreshUi;
+    if (!ui || !ui.pending || ui.busy) return;
+    ui.stats.skipped++;
+    ui.log.push('– ' + ui.pending.item.title + '：已跳过');
+    advanceRefresh();
+  }
+
+  function retryRefresh() {
+    const ui = refreshUi;
+    if (!ui || !ui.pending || ui.busy) return;
+    const el = $('refresh-q');
+    const q = String((el && el.value) || '').trim();
+    if (!q) { toast('请输入新的关键词', true); return; }
+    ui.log.push('↻ ' + ui.pending.item.title + '：改用关键词「' + q + '」重新检索');
+    ui.pending = null;
+    ui.retryQ = q;
+    processNext();
+  }
+
   /* ------------------------------------------------------------ 事件委托 */
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-action]');
@@ -641,10 +859,26 @@
     const id = el.dataset.id;
     try {
       switch (a) {
-        case 'dialog-close': { const r = $('dialog-root'); r.innerHTML = ''; break; }
+        case 'dialog-close': {
+          if (refreshUi && refreshUi.running) refreshUi.running = false;
+          const r = $('dialog-root'); r.innerHTML = ''; break;
+        }
         case 'about': showAbout(); break;
         case 'sources': await showSources(); break;
         case 'source-search': showSourceSearch(); break;
+        case 'refresh-all': await startRefresh('all'); break;
+        case 'refresh-list': await startRefresh('list'); break;
+        case 'refresh-stop': {
+          if (refreshUi && refreshUi.running) {
+            refreshUi.running = false; refreshUi.pending = null; refreshUi.current = null;
+            refreshUi.aborted = '已由你中止。';
+            renderRefresh();
+          }
+          break;
+        }
+        case 'refresh-pick': await confirmRefresh(id); break;
+        case 'refresh-skip': skipRefresh(); break;
+        case 'refresh-retry': retryRefresh(); break;
         case 'source-test': {
           const ui = state.sourcesUi;
           if (!ui || !ui.cfg) break;

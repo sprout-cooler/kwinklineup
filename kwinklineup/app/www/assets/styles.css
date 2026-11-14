@@ -173,6 +173,25 @@ label { display: block; font-size: 12.5px; color: var(--text-soft); margin: 10px
 .source-info p { margin: 0; }
 .source-summary { color: var(--text-soft); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------- 已有条目元数据批量刷新 ---------- */
+.banner-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.refresh-progress { display: flex; align-items: center; gap: 12px; margin: 12px 0 8px; }
+.refresh-progress b { font-size: 12px; color: var(--text-soft); white-space: nowrap; }
+.refresh-bar { flex: 1; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.refresh-bar span { display: block; height: 100%; background: var(--primary); transition: width .2s ease; }
+.refresh-stats { font-size: 12.5px; color: var(--text-soft); margin: 4px 0 10px; }
+.refresh-aborted { background: #fff5f5; border: 1px solid #ffc9c9; color: var(--red); border-radius: 8px; padding: 9px 11px; font-size: 12.5px; }
+.refresh-current { font-size: 12.5px; color: var(--text-soft); margin: 10px 0; }
+.refresh-pending { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 10px; background: var(--surface-2); }
+.refresh-pending h4 { margin: 0 0 4px; font-size: 14px; }
+.refresh-reason { color: var(--accent); font-size: 12.5px; margin: 0 0 8px; }
+.refresh-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.refresh-actions input { flex: 1 1 180px; min-width: 140px; }
+.refresh-summary { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; font-size: 13px; }
+.refresh-summary h4 { margin: 0 0 6px; font-size: 14px; }
+.refresh-summary ul { margin: 6px 0; padding-left: 18px; color: var(--red); font-size: 12px; }
+.refresh-log { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; font-size: 12px; color: var(--text-soft); line-height: 1.8; max-height: 150px; overflow: auto; }
+
 @media (max-width: 860px) {
   .layout { grid-template-columns: 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
@@ -180,4 +199,6 @@ label { display: block; font-size: 12.5px; color: var(--text-soft); margin: 10px
   .topbar { flex-wrap: wrap; }
   .form-row { grid-template-columns: 1fr; }
   .source-result { flex-wrap: wrap; }
+  .banner-actions { justify-content: flex-start; }
+  .refresh-actions input { flex-basis: 100%; }
 }

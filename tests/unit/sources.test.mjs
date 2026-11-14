@@ -39,6 +39,20 @@ const DB_SUGGEST = [
     title: '花儿与少年·丝路季', url: 'https://movie.douban.com/subject/36247293/', type: 'movie',
     year: '2023', sub_title: '花儿与少年·丝路季', id: '36247293' }
 ];
+/** 2026-11-14 实测 m.douban.com/rexxar/api/v2/search/movie?q=... 的 items 结构 */
+const REXXAR_ITEMS = [
+  { layout: 'subject', target_type: 'movie', type_name: '电影', target_id: '1889243',
+    target: { id: '1889243', title: '星际穿越', year: '2014',
+      cover_url: 'https://qnmob3-sign.doubanio.com/view/photo/large/public/p2614988097.jpg',
+      card_subtitle: '美国 英国 加拿大 / 剧情 科幻 冒险 / 克里斯托弗·诺兰 / 马修·麦康纳',
+      uri: 'douban://douban.com/movie/1889243' } },
+  { layout: 'subject', target_type: 'tv', type_name: '电视剧', target_id: '7054120',
+    target: { id: '7054120', title: '黑镜 第一季', year: '2011',
+      cover_url: 'https://img9.doubanio.com/view/photo/s_ratio_poster/public/p2309262624.jpg',
+      card_subtitle: '英国 / 剧情 科幻 惊悚 / 奥托·巴瑟斯特 / 罗里·金尼尔',
+      uri: 'douban://douban.com/movie/7054120' } },
+  { layout: 'content', target_type: 'group_topic', target_id: '495154662', target: { title: '讨论帖' } }
+];
 const DB_DETAIL = {
   id: '1292052', title: '肖申克的救赎', original_title: 'The Shawshank Redemption', year: '1994',
   genres: ['剧情', '犯罪'], directors: [{ name: '弗兰克·德拉邦特' }],
@@ -199,6 +213,24 @@ test('豆瓣 suggest：综艺条目 episode 非空 → hint=tv，且资料链接
   assert.equal(rows[1].hint, 'tv');
   assert.ok(rows[0].sourceUrl.endsWith('/subject/26266893/'));
   assert.ok(rows[0].coverUrl.startsWith('https://'));
+});
+
+test('豆瓣 rexxar 检索：id/年份/封面归一化，target_type 区分 movie 与 tv，非影视条目被滤掉', () => {
+  const rows = META.normalizeRexxarSearch({ id: 'douban' }, REXXAR_ITEMS);
+  assert.equal(rows.length, 2, 'target_type=group_topic 的讨论帖不属于影视条目，必须被过滤');
+  assert.equal(rows[0].externalId, '1889243');
+  assert.equal(rows[0].title, '星际穿越');
+  assert.equal(rows[0].year, 2014);
+  assert.equal(rows[0].hint, 'movie');
+  assert.ok(rows[0].coverUrl.startsWith('https://'));
+  assert.ok(rows[0].sourceUrl.endsWith('/subject/1889243/'));
+  assert.equal(rows[1].hint, 'tv');
+  assert.equal(rows[1].title, '黑镜 第一季');
+});
+
+test('豆瓣 rexxar 空 items / 非法行不抛错', () => {
+  assert.deepEqual(META.normalizeRexxarSearch({ id: 'douban' }, []), []);
+  assert.deepEqual(META.normalizeRexxarSearch({ id: 'douban' }, [null, {}, { target: null }]), []);
 });
 
 test('豆瓣详情：主创 / 简介 / 评分 / 类型映射，电影与综艺都能落到合法枚举', () => {

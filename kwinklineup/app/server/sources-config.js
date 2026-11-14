@@ -19,7 +19,9 @@ const AUTH_MODES = Object.freeze(['none', 'api_key', 'bearer']);
 const PROTOCOLS = Object.freeze(['douban', 'wmdb', 'tmdb', 'tvmaze']);
 
 /**
- * 内置数据源。默认接入地址均为 2026-11-09 本机实测可达端点。
+ * 内置数据源。默认接入地址为 2026-11-09 / 2026-11-14 本机实测可达端点。
+ * 2026-11-14 复测：movie.douban.com 整域超时，检索主通道已切到 detailBaseUrl 的
+ * rexxar 搜索端点，baseUrl 的 subject_suggest 仅作兼容镜像回退（详见 metadata-sources.js）。
  * 合规状态不作为筛选条件（用户明确要求），但 hint 里如实写明风险。
  */
 const SOURCE_DEFS = Object.freeze([
@@ -27,7 +29,7 @@ const SOURCE_DEFS = Object.freeze([
     id: 'douban', label: '豆瓣网页端接口', protocol: 'douban',
     baseUrl: 'https://movie.douban.com', detailBaseUrl: 'https://m.douban.com', imageBaseUrl: '',
     authMode: 'none',
-    hint: '免费 · 免注册 · 中文电影/剧集/综艺/动画/纪录片全覆盖。搜索与详情分属两个域名，均可改成第三方兼容镜像。非公开承诺接口，可能改版或触发风控。'
+    hint: '免费 · 免注册 · 中文电影/剧集/综艺/动画/纪录片全覆盖。检索走 m.douban.com 的 rexxar 搜索，详情同域；旧 subject_suggest 端点保留为兼容镜像回退。非公开承诺接口，可能改版或触发风控。'
   },
   {
     id: 'wmdb', label: 'WMDB 第三方镜像', protocol: 'wmdb',

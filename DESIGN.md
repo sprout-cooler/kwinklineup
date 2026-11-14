@@ -188,6 +188,8 @@ families 1 ──< members
 | POST | `api/sources/:id/test` | 真实联调：服务端代理请求，返回 HTTP 状态、上游错误原文、耗时、样例标题（admin） |
 | GET | `api/sources/search?q=` | 用当前启用源检索，返回归一化结果（不落库；所有登录成员可用） |
 | POST | `api/sources/import` | `{q, externalId, listId}` → 重新拉真实详情 → 归一化 → 校验 → 创建条目（受片单权限约束） |
+| GET | `api/sources/refresh/plan?scope=list\|all` | 按权限算出待刷新清单（`listId` 在 `scope=list` 时必填）；**不发外部请求**，上限 200 条 |
+| POST | `api/items/:id/refresh` | `{q?, externalId?}` → 服务端重新检索 + 拉详情 → 自动写入或返回 `ambiguous` 候选；不接收前端元数据字段 |
 
 ### 4.1 `GET api/items` 查询参数
 
@@ -363,3 +365,80 @@ kwinklineup/                        # 仓库根（布局 A：包目录在子目�
   缺关键词 → `400` + `fields`；找不到条目 → `404`。
 - 豆瓣详情接口不可用时**降级**：仍按检索结果创建条目，响应回传 `warning`，
   前端提示「主创/简介可能为空」，不阻断可用性。
+- 豆瓣**检索**双通道（2026-11-14 端点复测后新增）：主通道 `detailBaseUrl + /rexxar/api/v2/search/movie`
+  （单独限 6s），失败自动回退 `baseUrl + /j/subject_suggest`（第三方兼容镜像通常只实现旧端点）；
+  两路都失败时把两条真实原因一起回传，不吞成笼统 502。实测依据见 `docs/RESEARCH.md` §9.4。
+
+---
+
+## 9. 已有条目刷新元数据（1.0.5 新增）
+
+### 9.1 用户拍板的三条策略
+
+| 维度 | 选择 | 理由 |
+|---|---|---|
+| 字段覆盖 | **覆盖客观字段** | 年份 / 类型 / 导演 / 演员 / 简介 / 封面 / 地区以数据源为准；标题与标签要保护手工整理成果 |
+| 匹配判定 | **高相似才自动** | 只有确定是同一部片才静默写入，其余一律弹窗让人确认 |
+| 检索数据源 | **仅当前启用源** | 与「从数据源添加」行为一致，请求量可控、结果可预期 |
+
+### 9.2 两阶段流程
+
+```
+① GET  api/sources/refresh/plan?scope=list&listId=... | ?scope=all
+        └─ 只按 canViewList + canEditItem 算清单，不发任何外部请求，上限 200 条
+                       ↓ 前端逐条串行
+② POST api/items/:id/refresh   { q?, externalId? }
+        ├─ 服务端用当前启用源重新检索（q 缺省用条目标题）
+        ├─ chooseBest → auto 时：enrich → toItemInput → mergeMetadata → validateItem → 原子落盘
+        └─ chooseBest → ambiguous 时：返回 { status, q, reason, candidates }，不写库
+                       ↓ 用户在弹窗里选一条
+   POST api/items/:id/refresh   { q, externalId }
+        └─ 服务端再次检索并用 externalId 定位，**不接收前端传来的任何元数据字段**
+```
+
+清单与写入分离的好处：进度是真实的、可随时中止、单条失败不拖垮整批；
+刷新过程中数据源变更也不会让前半批和后半批用不同源而毫不知情（每次请求都重取当前启用源）。
+
+### 9.3 自动 / 不确定判定（`metadata-refresh.js`）
+
+标题先做 NFKC + 小写 + 去括号内容 + 去标点空白的规范化，再用字符二元组 Dice 相似度评分。
+
+| 结果 | 条件 |
+|---|---|
+| **auto（自动写入）** | 候选标题或原名与条目规范化后一致 **且** 年份一致或任一侧缺失 **且** 没有第二个相近候选（相似度 ≥ 0.6 且与最佳分差 ≤ 18） |
+| **ambiguous（弹窗）** | 无检索结果 / 年份冲突 / 存在多个相近候选 / 只有模糊匹配 |
+
+弹窗返回最多 6 个候选（含标题、原名、年份、封面、来源链接），以及人能读懂的 `reason`。
+
+### 9.4 字段合并策略
+
+| 策略 | 字段 |
+|---|---|
+| 覆盖（上游有值且不同） | `type` `year` `director` `cast` `synopsis` `cover_url` `region` |
+| 仅在为空时补齐 | `original_title` `tags` |
+| 永不改写 | `title` |
+| 合并去重 | `reference_links`（最多 10 条） |
+
+上游缺字段时**保留原值**；`type: 'other'` 兜底值不覆盖已有有效类型；
+合并结果会再跑一次 `validateItem`，避免上游脏数据写进库。
+`member_items`（个人状态 / 评分 / 影评）完全不参与刷新。
+
+### 9.5 权限与边界
+
+- 清单与写入都要求 `canViewList` + `canEditItem`；越权读 404、越权写 403。
+- 只用当前 `active` 且 `enabled` 的源；停用返回 `409 SOURCE_DISABLED`，未配置返回 `400 SOURCE_NOT_CONFIGURED`。
+- 一次最多 200 条（超出时 `truncated: true`）；不自动跨源兜底；不引入播放链接或真实媒体文件。
+- 前端 CSP 仍是 `connect-src 'self'`，外部请求一律服务端代理。
+
+### 9.6 前端批量状态机
+
+`refreshUi` 单例 + `processNext()` 串行推进；每条之间间隔 140ms（降低触发上游风控概率）；
+展示进度条、当前条目、成功 / 跳过 / 需确认 / 失败计数与逐条日志；
+支持「跳过本条」「换关键词重试」「采用这条候选」「中止」；
+**连续 3 次失败自动中止**，关闭弹窗即置 `running = false`，不再发后续请求。
+
+### 9.7 失败语义
+
+上游失败 → `502 UPSTREAM_ERROR`（含真实原因与不含 query 的目标地址）；
+候选里找不到 `externalId` → `404`；条目缺标题 → `400` + `fields`；
+权限不足 → `403` / `404`。所有失败都只影响当前这一条，已成功写入的条目不会被回滚。

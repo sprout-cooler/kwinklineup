@@ -160,6 +160,33 @@ function normalizeDoubanSuggest(cfg, rows) {
   }).filter((h) => h.externalId && h.title);
 }
 
+/**
+ * m.douban.com/rexxar/api/v2/search/movie 的响应归一化。
+ * 2026-11-14 实测：movie.douban.com 整域在本机网络下超时（连首页也超时），
+ * 而该端点 200 且返回结构化条目，故作为检索主通道。
+ * target_type 实测可区分 movie / tv，覆盖电影、剧集与纪录片。
+ */
+function normalizeRexxarSearch(cfg, rows) {
+  return (Array.isArray(rows) ? rows : [])
+    // 通用 /rexxar/api/v2/search 会混入小组讨论等内容行，只保留影视条目
+    .filter((row) => row && row.target &&
+      (/^(movie|tv)$/i.test(String(row.target_type || '')) || String(row.layout || '') === 'subject'))
+    .slice(0, MAX_RESULTS).map((row) => {
+    const x = row && row.target ? row.target : {};
+    const h = blankHit(cfg.id);
+    const id = String(x.id || (row && row.target_id) || '');
+    h.externalId = id;
+    h.title = clip(x.title, 120);
+    h.year = yearOf(x.year);
+    h.coverUrl = pickUrl(x.cover_url);
+    // enrich 依 hint 决定先拉 movie 还是 tv 详情，猜错也会自动换另一种再试
+    h.hint = /tv/i.test(String((row && row.target_type) || '')) ? 'tv' : 'movie';
+    h.sourceUrl = id ? `https://movie.douban.com/subject/${encodeURIComponent(id)}/` : '';
+    h.referenceLinks = h.sourceUrl ? [{ label: '豆瓣条目', url: h.sourceUrl }] : [];
+    return h;
+  }).filter((h) => h.externalId && h.title);
+}
+
 function normalizeDoubanDetail(hit, d) {
   const genres = Array.isArray(d.genres) ? d.genres.map((g) => clip(g, 24)).filter(Boolean) : [];
   const out = { ...hit };
@@ -180,19 +207,46 @@ function normalizeDoubanDetail(hit, d) {
   return out;
 }
 
-const douban = {
-  async probe(cfg) {
-    const u = buildUrl(cfg, '/j/subject_suggest?q=' + encodeURIComponent('肖申克的救赎'));
-    const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
+/**
+ * 豆瓣检索双通道：
+ * ① 主通道 detailBaseUrl + /rexxar/api/v2/search/movie（2026-11-14 实测 200，约 0.6s）
+ * ② 兼容回退 baseUrl + /j/subject_suggest（第三方兼容镜像通常只实现这个旧端点）
+ * 两者都失败时把两条真实原因一起抛出，便于配置页如实展示，不吞成笼统的 502。
+ * 主通道单独限 6s，避免上游超时拖慢每次刷新。
+ */
+async function doubanSearchRaw(cfg, q) {
+  let primaryError = null;
+  try {
+    const u = buildUrl(cfg, '/rexxar/api/v2/search/movie?q=' + encodeURIComponent(q) + '&start=0&count=10', true);
+    const r = await httpGet(u, baseHeaders(cfg), Math.min(Number(cfg.timeoutMs) || 8000, 6000));
     ensureOk(r);
-    if (!Array.isArray(r.json)) throw new SourceError(`返回结构不是条目数组 · ${r.target}`, r.status, clip(r.text, 160));
-    return { status: r.status, sample: r.json[0] && r.json[0].title ? String(r.json[0].title).slice(0, 120) : '接口可达（本次无匹配）' };
-  },
-  async search(cfg, q) {
+    if (!r.json || !Array.isArray(r.json.items)) {
+      throw new SourceError(`返回结构缺少 items 数组 · ${r.target}`, r.status, clip(r.text, 160));
+    }
+    return { status: r.status, hits: normalizeRexxarSearch(cfg, r.json.items) };
+  } catch (e) { primaryError = e; }
+
+  try {
     const u = buildUrl(cfg, '/j/subject_suggest?q=' + encodeURIComponent(q));
     const r = await httpGet(u, baseHeaders(cfg), cfg.timeoutMs);
     ensureOk(r);
-    return normalizeDoubanSuggest(cfg, r.json);
+    if (!Array.isArray(r.json)) throw new SourceError(`返回结构不是条目数组 · ${r.target}`, r.status, clip(r.text, 160));
+    return { status: r.status, hits: normalizeDoubanSuggest(cfg, r.json) };
+  } catch (fallbackError) {
+    const first = primaryError && primaryError.message ? clip(primaryError.message, 180) : '主检索通道失败';
+    const second = fallbackError && fallbackError.message ? clip(fallbackError.message, 180) : '兼容通道失败';
+    throw new SourceError(`检索失败：${first}；兼容通道也失败：${second}`,
+      (fallbackError && fallbackError.status) || (primaryError && primaryError.status) || null);
+  }
+}
+
+const douban = {
+  async probe(cfg) {
+    const r = await doubanSearchRaw(cfg, '肖申克的救赎');
+    return { status: r.status, sample: r.hits[0] ? r.hits[0].title : '接口可达（本次无匹配）' };
+  },
+  async search(cfg, q) {
+    return (await doubanSearchRaw(cfg, q)).hits;
   },
   async enrich(cfg, hit) {
     // 搜索与详情分属不同域名（本机实测 m/j 返回 404、movie/rexxar 返回 HTML），故 detailBaseUrl 可独立配置
@@ -409,6 +463,6 @@ function toItemInput(hit, listId) {
 module.exports = {
   SourceError, ADAPTERS, testConnection, search, enrich, toItemInput,
   // 归一化函数导出供单测直接吃真实响应样本
-  normalizeDoubanSuggest, normalizeDoubanDetail, normalizeWmdb,
+  normalizeDoubanSuggest, normalizeRexxarSearch, normalizeDoubanDetail, normalizeWmdb,
   normalizeTmdb, normalizeTvmazeShow, safeTarget, doubanType
 };

@@ -1,6 +1,6 @@
 # 片单 · kwinklineup
 
-**当前版本：1.0.4**
+**当前版本：1.0.5**
 
 一个只维护**元数据**的家庭影视片单应用：收藏和管理电影、剧集、纪录片、动画的标题、类型、年份、导演/演员、简介、封面链接、资料链接与标签。
 
@@ -123,7 +123,8 @@ families → members → sessions
 `GET/POST api/items`、`GET/PATCH/DELETE api/items/:id`、`api/items/:id/my`、`api/items/:id/family-stats`、`GET api/tags`。
 外部数据源：`GET api/sources`、`PUT api/sources/:id`、`POST api/sources/active`、`POST api/sources/:id/test`、
 `GET api/sources/search`、`POST api/sources/import`（见上文「外部数据源」与 `DESIGN.md` §8）。
-完整参数见 `DESIGN.md` §4 / §8。
+刷新已有条目：`GET api/sources/refresh/plan`、`POST api/items/:id/refresh`（见下节与 `DESIGN.md` §9）。
+完整参数见 `DESIGN.md` §4 / §8 / §9。
 
 ---
 
@@ -137,7 +138,7 @@ families → members → sessions
 
 | 平台 | 覆盖资源 | 主要元数据字段 | 更新 | 接入条件 / 鉴权 | 费用与额度 | 使用限制 | 文档 / 申请入口 | 优先级 |
 |---|---|---|---|---|---|---|---|---|
-| **豆瓣网页端接口** | 电影 / 剧集 / **综艺** / 动画 / 纪录片，中文最全 | 标题、原名、年份、类型、导演、演员、简介、封面、评分、国家、集数 | 随站点实时 | **零注册零密钥**；需 `Referer: m.douban.com` + 浏览器 UA | **免费**，无公布额度 | 非公开承诺接口，可能改版 / 风控；搜索与详情分属两个域名 | `movie.douban.com/j/subject_suggest`、`m.douban.com/rexxar/api/v2/{movie\|tv}/{id}` | **P1 默认** |
+| **豆瓣网页端接口** | 电影 / 剧集 / **综艺** / 动画 / 纪录片，中文最全 | 标题、原名、年份、类型、导演、演员、简介、封面、评分、国家、集数 | 随站点实时 | **零注册零密钥**；需 `Referer: m.douban.com` + 浏览器 UA | **免费**，无公布额度 | 非公开承诺接口，可能改版 / 风控；2026-11-14 实测 `movie.douban.com` 整域超时，检索已切到 `m` 域 | `m.douban.com/rexxar/api/v2/search/movie`、`m.douban.com/rexxar/api/v2/{movie\|tv}/{id}`；旧 `subject_suggest` 保留为兼容回退 | **P1 默认** |
 | **WMDB 第三方镜像** | 电影 / 剧集，中英双语 | 原名、年份、IMDb / 豆瓣 ID、评分、时长、集数、中文简介、类型、海报 | 社区维护，无承诺 | **零注册零密钥** | **免费**，无公布额度 | 公益镜像稳定性无保证；实测不返回导演 / 演员 | `api.wmdb.tv/api/v1/movie/search?q=&lang=Cn` | P2 |
 | **TMDB** | 电影 / 剧集 / 分集，综艺按 TV | 标题、原名、日期、类型、海报、评分、简介 | 社区持续维护，无 SLA | **需免费注册 + 申请 Key**（v3 `api_key` 或 v4 Bearer） | 个人非商用免费，约 40 req/s 软上限 | `api.themoviedb.org` 实测超时；**`api.tmdb.org` 实测可达**；`image.tmdb.org` 实测不通，图片地址可填反代 | `themoviedb.org/settings/api`、`developer.themoviedb.org` | P2 |
 | **TVmaze** | 欧美剧集为主，无电影 / 综艺 | 名称、类型、首播、评分、海报、简介、IMDb ID | 社区维护 | **零注册零密钥** | **免费**，无公布额度 | 中文剧弱，简介含 HTML（导入前剥离） | `api.tvmaze.com/search/shows?q=` | P3 |
@@ -170,7 +171,13 @@ families → members → sessions
 测试连接 → 检索 → 一键补全，共 23 项全绿。实测数据：豆瓣 `HTTP 200` / 样例「肖申克的救赎」/ 292ms；
 检索「流浪地球」返回 4 条；一键补全落库条目为 `2019 / 导演郭帆 / 演员 28 人 / 封面有 / 真实简介 / 豆瓣条目链接`；
 TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key: You must be granted a valid key.`。
-**NAS 真机网络可达性请按 `docs/VERIFICATION.md` G 节自行确认**，本地沙箱实测不等于真机。
+**NAS 真机网络可达性请按 `docs/VERIFICATION.md` G / H 节自行确认**，本地沙箱实测不等于真机。
+
+**2026-11-14 端点复测**：`movie.douban.com` 在本机整域超时（连首页也超时，旧 `subject_suggest`
+因此不可用），而 `m.douban.com/rexxar/api/v2/search/movie` 与详情端点仍返回 200。
+检索已改为「rexxar 主通道 + `subject_suggest` 兼容镜像回退」，详情地址不变；
+自定义兼容镜像仍可只实现旧端点，两路都失败会把真实原因一起显示出来。
+逐端点实测记录见 `docs/RESEARCH.md` §9.4。
 
 ### 配置页能做什么
 
@@ -178,6 +185,27 @@ TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key: You must be granted a va
 填写接入地址 / 详情地址 / 图片地址 / 协议 / 鉴权方式 / 密钥 / 超时，保存并「测试连接」。
 状态区展示 `✓ 连接正常` / `✗ 连接失败`、真实 HTTP 状态、耗时、样例标题、上次测试时间与上游错误原文。
 工具栏「＋ 从数据源添加」所有登录成员可用：检索 → 预览真实结果 → 选片单 → 一键补全创建条目。
+
+### 刷新已有条目的元数据（1.0.5 新增）
+
+两个入口：片单横幅「⟳ 刷新本片单元数据」、工具栏「⟳ 全局刷新元数据」。
+点击后服务端用**当前启用数据源**逐条检索，**只有高置信度才自动写入**；
+遇到不确定的影片才弹窗让你确认，不会闷头把片名改掉。
+
+| 判定 | 触发条件 | 行为 |
+|---|---|---|
+| 自动写入 | 标题 / 原名规范化后一致 + 年份一致或缺失 + 没有第二个相近候选 | 直接更新，不打扰 |
+| 弹窗确认 | 无结果 / 年份冲突 / 多个相近候选 / 只有模糊匹配 | 列出最多 6 个候选与原因，可「采用这条」「跳过」「换关键词重试」 |
+
+字段覆盖策略（用户拍板）：`type / year / director / cast / synopsis / cover_url / region`
+以数据源为准更新；`original_title / tags` **只在为空时补齐**；资料链接合并去重；
+`title` **永不改写**；上游缺字段保留原值；个人状态 / 评分 / 影评完全不碰。
+
+其他行为：清单先按权限算出（最多 200 条）再逐条刷新，每条间隔 140ms，
+前端展示真实进度与逐条日志，可随时「中止」，连续 3 次失败自动停；
+关闭弹窗即停止后续请求。只能刷新自己创建的条目，或由片单 owner / 编辑者 / 管理员刷新；
+停用 / 未配置数据源会明确报错，上游失败显示真实 HTTP 状态与错误原文。
+完整契约见 `DESIGN.md` §9，真机验证项见 `docs/VERIFICATION.md` H 组。
 
 ### 敏感信息与边界
 
@@ -265,4 +293,5 @@ kwinklineup/                         # 仓库根
 | 1.0.1 | 首个 fpk 产物。构建时 `finalize-fpk.py` 初版误判 fnpack 两层布局导致自检失败；按 `tar -tzf` 实测布局修正脚本后，对本产物做字节级修补并回读校验通过（`cmd/*` 全部 0755） |
 | 1.0.2 | 修正产物修补脚本、SPA 无扩展名路由回落、网关非 ASCII 用户名容错；补齐协议层断言并重跑完整打包流水线 |
 | 1.0.3 | 放宽外部 API 边界，接入免费影视元数据数据源：豆瓣网页端 / WMDB 镜像 / TMDB / TVmaze / 自定义兼容镜像，服务端代理检索、测试连接、一键补全；新增数据源配置页（平台切换、接入地址与密钥、状态与错误提示、启停）；凭证独立文件 + 掩码隔离，admin 才可改配置。真实联调 23/23，单测 43 / API 67 / 协议 22 / 门禁全绿。详见「外部数据源」章节 |
-| 1.0.4 | **当前交付版本**。落位本项目专属 Gitee / GitCode 双远端地址，README「关于与仓库地址」与应用「关于」页同步；包内 `repo-links.js` 一并更新。官方扩展门禁 errors 清空，双远端首次推送。`set-repo-urls.mjs` 固化「文档 HTTPS / remote SSH」分离，`build-fpk.js` 的 push 提示改为取真实分支名 |
+| 1.0.4 | 落位本项目专属 Gitee / GitCode 双远端地址，README「关于与仓库地址」与应用「关于」页同步；包内 `repo-links.js` 一并更新。官方扩展门禁 errors 清空，双远端首次推送。`set-repo-urls.mjs` 固化「文档 HTTPS / remote SSH」分离，`build-fpk.js` 的 push 提示改为取真实分支名 |
+| 1.0.5 | **当前交付版本**。新增「刷新本片单元数据 / 全局刷新元数据」两阶段批量刷新：高相似自动填充、不确定才弹窗确认；客观字段覆盖、标题永不改、标签只在为空时补齐。2026-11-14 复测发现 `movie.douban.com` 整域超时，豆瓣检索改为 rexxar 主通道 + `subject_suggest` 兼容回退。本地单测 60 / API 冒烟 77 / 协议 22 / 真实外网联调 11 项全绿，官方门禁 errors 清空。见 README「刷新已有条目的元数据」、`DESIGN.md` §9、`docs/VERIFICATION.md` H 组 |

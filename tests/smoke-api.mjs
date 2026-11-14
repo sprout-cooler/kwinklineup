@@ -214,6 +214,37 @@ try {
   r = await call('/sources/active', { method: 'POST', token: parent, body: { id: 'douban' } });
   rep.check('切回豆瓣 200', r.status === 200 && data(r).sources.active === 'douban');
 
+  // --- 已有条目刷新元数据（不访问外网：只验证 plan 与写权限边界） ---
+  r = await call('/sources/refresh/plan?scope=all');
+  rep.check('负向：无凭证读刷新清单 401', r.status === 401, `status=${r.status}`);
+  r = await call('/sources/refresh/plan?scope=bad', { token: parent });
+  rep.check('负向：刷新清单非法 scope 400', r.status === 400, `status=${r.status}`);
+  r = await call('/sources/refresh/plan?scope=list', { token: parent });
+  rep.check('负向：刷新清单 scope=list 缺 listId 400', r.status === 400, `status=${r.status}`);
+  r = await call('/sources/refresh/plan?scope=list&listId=lst-night', { token: parent });
+  rep.check('负向：不可见片单的刷新清单 404', r.status === 404, `status=${r.status}`);
+
+  r = await call('/sources/refresh/plan?scope=all', { token: parent });
+  rep.check('全局刷新清单 200 且带当前数据源状态',
+    r.status === 200 && data(r).source.id === 'douban' && data(r).items.length > 0, `status=${r.status}`);
+  rep.check('刷新清单不含他人私有片单条目',
+    data(r).items.every((x) => !['itm-black-mirror', 'itm-parasite', 'itm-ming1566'].includes(x.id)));
+
+  r = await call('/items?listId=lst-weekend&pageSize=100', { token: parent });
+  const weekendIds = data(r).items.map((x) => x.id);
+  r = await call('/sources/refresh/plan?scope=list&listId=lst-weekend', { token: parent });
+  rep.check('片单级刷新清单与该片单可见条目一致',
+    r.status === 200 && data(r).items.length === weekendIds.length &&
+    data(r).items.every((x) => weekendIds.includes(x.id)),
+    `plan=${data(r).items.map((x) => x.id).join(',')} items=${weekendIds.join(',')}`);
+
+  r = await call('/items/itm-not-exist/refresh', { method: 'POST', token: parent, body: {} });
+  rep.check('负向：刷新不存在的条目 404', r.status === 404, `status=${r.status}`);
+  r = await call('/items/itm-interstellar/refresh', { method: 'POST', token: guest, body: {} });
+  rep.check('负向：无编辑权限成员刷新 403（不发起外部请求）', r.status === 403, `status=${r.status}`);
+  r = await call('/items/itm-interstellar/refresh', { method: 'POST', body: {} });
+  rep.check('负向：无凭证刷新 401', r.status === 401, `status=${r.status}`);
+
   // --- 会话 ---
   r = await call('/auth/logout', { method: 'POST', token: guest, body: {} });
   rep.check('登出成功', r.status === 200);

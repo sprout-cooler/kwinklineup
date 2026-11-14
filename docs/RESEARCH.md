@@ -169,3 +169,32 @@ API 原文：`/api/watchlists/:watchlistId/users/:userId PATCH: Update collabora
 补全落库为 `2019 / 导演郭帆 / 演员 28 人 / 封面 / 真实简介 / 豆瓣条目链接`；
 TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key`。
 凭证掩码、`lineup.json` 隔离、权限、启停、502 错误提示均通过。
+
+### 9.4 端点复测与检索通道切换（2026-11-14，Node 22 内置 `fetch`）
+
+开发「批量刷新元数据」时真实联调出现 `502`，取服务端错误体后确认是上游超时，
+逐端点复测结果如下（同一台机器、同一进程、相同 UA / Referer）：
+
+| 端点 | 结果 | 结论 |
+|---|---|---|
+| `movie.douban.com/j/subject_suggest?q=星际穿越` | 8s / 12s 两次均 `TimeoutError` | 旧检索端点在本机网络下已不可达 |
+| `movie.douban.com/`（首页） | 9s `TimeoutError` | 是**整域**不通，不是某个路径被拒 |
+| `m.douban.com/j/subject_suggest` / `www.douban.com/j/subject_suggest` | 404 / 404 HTML | 不能靠换子域延用旧路径 |
+| `m.douban.com/rexxar/api/v2/search/movie?q=星际穿越` | **200，约 0.6s** | 可用替代检索通道 |
+| `m.douban.com/rexxar/api/v2/search/tv?q=黑镜` | 404 | 剧集也在 `/search/movie` 里返回，`target_type=tv` |
+| `m.douban.com/rexxar/api/v2/movie/1889243?for_mobile=1` | **200** | 详情端点未受影响 |
+| `api.wmdb.tv/api/v1/movie/search?q=星际穿越&lang=Cn` | 200，`total=4` | 备份源仍可用 |
+| `api.tvmaze.com/search/shows?q=Interstellar` | 200 `[]` | 可达但不覆盖电影 |
+
+实测 `/search/movie?q=黑镜` 返回 `target_type=tv` 的《黑镜 第一季》，
+`/search/movie?q=舌尖上的中国` 返回纪录片，`/search?q=` 通用端点会混入小组讨论等内容行。
+因此检索归一化新增两条约束：**只保留 `target_type` 为 `movie|tv`（或 `layout=subject`）的行**；
+用 `target_type` 决定先拉 `movie` 还是 `tv` 详情。
+
+**落地做法**：`metadata-sources.js` 的豆瓣适配器改为双通道——
+主通道 `detailBaseUrl + /rexxar/api/v2/search/movie`（单独限 6s），
+失败自动回退 `baseUrl + /j/subject_suggest`（第三方兼容镜像通常只实现旧端点），
+两路都失败时把两条真实原因一起回传，不吞成笼统 502。
+修复后「测试连接 → 检索 → 自动刷新 → 确认候选 → 无结果弹窗」真实联调 11/11 通过。
+
+> 结论只覆盖**本机网络**。NAS 真机可达性仍按 `docs/VERIFICATION.md` G / H 组由客户验证。

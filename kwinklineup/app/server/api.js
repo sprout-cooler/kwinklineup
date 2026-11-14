@@ -19,6 +19,7 @@ const { APP_VERSION } = require('./version');
 const REPO_LINKS = require('./repo-links');
 const { SourcesConfig } = require('./sources-config');
 const META = require('./metadata-sources');
+const REFRESH = require('./metadata-refresh');
 
 class ApiError extends Error {
   constructor(status, code, message, fields) {
@@ -628,6 +629,89 @@ route('POST', 'sources/import', async (ctx) => {
   const input = bad(validateItem(META.toItemInput(full, listId)));
   const item = insertItem(ctx, m, list, input);
   return ok({ item: serializeItem(ctx.store, item), warning: full.warning || '', source: s.id }, 201);
+});
+
+/* --- 已有条目刷新元数据 ---
+ * 两阶段设计：plan 只按权限算出待刷新清单，不发起任何外部请求；
+ * 单条刷新由服务端重新检索 + 拉详情，绝不信任前端回传的元数据字段
+ * （与 sources/import 同一安全口径）。自动 / 不确定的判定见 metadata-refresh.js。
+ * 前端逐条串行调用，因此有真实进度、可随时中止、失败也不会互相拖垮。
+ */
+route('GET', 'sources/refresh/plan', (ctx) => {
+  const m = needMember(ctx);
+  const scope = String(ctx.query.get('scope') || '');
+  if (scope !== 'list' && scope !== 'all') {
+    fail(400, 'VALIDATION_ERROR', '数据校验未通过', [{ field: 'scope', message: '只能是 list 或 all' }]);
+  }
+  let listId = '';
+  if (scope === 'list') {
+    listId = cleanText(String(ctx.query.get('listId') || '')).slice(0, 120);
+    if (!listId) fail(400, 'VALIDATION_ERROR', '数据校验未通过', [{ field: 'listId', message: '此项为必填' }]);
+    assertListVisible(ctx.store, m, listId);
+  }
+
+  const all = ctx.store.data.items.filter((i) => {
+    if (scope === 'list' && i.list_id !== listId) return false;
+    const list = ctx.store.list(i.list_id);
+    return Boolean(list) && P.canViewList(ctx.store, m, list) && P.canEditItem(ctx.store, m, i, list);
+  });
+  const active = getSourcesConfig(ctx).active();
+  return ok({
+    scope, listId,
+    items: all.slice(0, REFRESH.MAX_ITEMS).map((i) => {
+      const list = ctx.store.list(i.list_id);
+      return {
+        id: i.id, title: i.title, original_title: i.original_title || '',
+        year: i.year || null, type: i.type, list_title: list ? list.title : ''
+      };
+    }),
+    total: all.length,
+    truncated: all.length > REFRESH.MAX_ITEMS,
+    limit: REFRESH.MAX_ITEMS,
+    source: active ? { id: active.id, enabled: Boolean(active.enabled), hasBaseUrl: Boolean(active.baseUrl) } : null
+  });
+});
+
+/** 把一次已确认的命中写入条目：归一化 → 按策略合并 → 再跑一遍基础校验 → 原子落盘 */
+async function applyRefresh(ctx, item, s, hit) {
+  const full = await META.enrich(s, hit);
+  const input = bad(validateItem(META.toItemInput(full, item.list_id)));
+  const merged = REFRESH.mergeMetadata(item, input);
+  bad(validateItem(merged.value)); // 合并后仍须合法，避免把上游异常值写进库
+  Object.assign(item, merged.value, { updated_at: ctx.store.now() });
+  ctx.store.persist();
+  return ok({
+    status: 'applied', changes: merged.changes,
+    warning: full.warning || '', source: s.id,
+    item: serializeItem(ctx.store, item)
+  });
+}
+
+route('POST', 'items/:id/refresh', async (ctx) => {
+  const m = needMember(ctx);
+  const item = assertItemVisible(ctx.store, m, ctx.params.id);
+  const list = ctx.store.list(item.list_id);
+  if (!P.canEditItem(ctx.store, m, item, list)) {
+    fail(403, 'FORBIDDEN', '只能刷新自己创建的条目，或由片单 owner / 编辑者 / 管理员刷新');
+  }
+  const s = activeSource(ctx);
+  const body = requireObject(ctx.body);
+  const q = cleanText(String(body.q || '')).slice(0, 80) || cleanText(item.title).slice(0, 80);
+  const wantedId = cleanText(String(body.externalId || '')).slice(0, 120);
+  if (!q) fail(400, 'VALIDATION_ERROR', '条目缺少可用于检索的标题', [{ field: 'q', message: '此项为必填' }]);
+
+  const hits = await META.search(s, q);
+  if (wantedId) {
+    // 用户在弹窗里确认了某条候选：仍由服务端重新检索定位，不接收前端传来的字段
+    const hit = hits.find((x) => x && x.externalId === wantedId);
+    if (!hit) fail(404, 'NOT_FOUND', '候选中找不到该条目，请重新检索后再确认');
+    return await applyRefresh(ctx, item, s, hit);
+  }
+  const decision = REFRESH.chooseBest(item, hits);
+  if (decision.decision !== 'auto') {
+    return ok({ status: 'ambiguous', q, reason: decision.reason, candidates: decision.candidates });
+  }
+  return await applyRefresh(ctx, item, s, decision.hit);
 });
 
 /* ------------------------------------------------------------------ 分发 */
