@@ -1,6 +1,6 @@
 # 片单 · kwinklineup
 
-**当前版本：1.0.3**
+**当前版本：1.0.4**
 
 一个只维护**元数据**的家庭影视片单应用：收藏和管理电影、剧集、纪录片、动画的标题、类型、年份、导演/演员、简介、封面链接、资料链接与标签。
 
@@ -242,15 +242,17 @@ kwinklineup/                         # 仓库根
 | Gitee 仓库 | 主远端（`origin`） | <https://gitee.com/cool_fashion_palace_2514978304/kwinklineup.git> | <!-- GITEE_URL -->
 | GitCode 仓库 | 镜像远端（`mirror`） | <https://gitcode.com/qq_38832318/kwinklineup.git> | <!-- GITCODE_URL -->
 
-> ⚠️ **待补事项（唯一未闭合项）**：按项目群铁律，仓库地址是每个项目专属的，
-> 必须向用户索取、以 `git remote -v` 为唯一事实来源，**绝不臆造、绝不跨项目复用**。
-> 用户提供后执行：
+> ✅ **已落位（2026-11-14）**：以上地址由用户提供，是本项目**专属**仓库，经 `git remote -v` 核对，
+> 绝不臆造、绝不跨项目复用。两种地址各司其职：
+> - 本表格与应用「关于」页展示 **HTTPS 可点击地址**（官方门禁 B7 检查的就是这里）；
+> - `git remote` 按项目群 `AGENTS.md §2`「remote URL 不含 token 明文、一律走 SSH」使用
+>   `git@gitee.com:...` / `git@gitcode.com:...`，由 `~/.ssh/config` 的部署密钥鉴权。
+>
+> 落位命令（同步本表格、`app/server/repo-links.js` 与 git 双远端，**不执行 push**）：
 > ```bash
 > node scripts/set-repo-urls.mjs --gitee <Gitee URL> --gitcode <GitCode URL>
 > ```
-> 该命令同步本表格、应用「关于」页数据源与 git 双远端，不执行 push。
-> 在此之前，`npm run check` 里的官方扩展门禁会如实报告这一项未通过；
-> **其余结构门禁、构建产物与全部开发侧验证均不受影响**。
+> 官方扩展门禁 `npm run check` 的「关于与仓库地址」检查现为 **errors 为空**；
 > `manifest` 的 `maintainer_url` / `distributor_url` 已填真实官网，无 `example.com` 占位符。
 
 ---
@@ -262,4 +264,5 @@ kwinklineup/                         # 仓库根
 | 1.0.0 | 源码基线（首次提交，未产出 fpk）：片单/条目 CRUD、筛选排序、家庭多用户与权限、共享片单协作者、个人状态评分影评隔离、示例元数据、基础数据校验、fpk + 独立 Docker 双形态 |
 | 1.0.1 | 首个 fpk 产物。构建时 `finalize-fpk.py` 初版误判 fnpack 两层布局导致自检失败；按 `tar -tzf` 实测布局修正脚本后，对本产物做字节级修补并回读校验通过（`cmd/*` 全部 0755） |
 | 1.0.2 | 修正产物修补脚本、SPA 无扩展名路由回落、网关非 ASCII 用户名容错；补齐协议层断言并重跑完整打包流水线 |
-| 1.0.3 | **当前交付版本**。放宽外部 API 边界，接入免费影视元数据数据源：豆瓣网页端 / WMDB 镜像 / TMDB / TVmaze / 自定义兼容镜像，服务端代理检索、测试连接、一键补全；新增数据源配置页（平台切换、接入地址与密钥、状态与错误提示、启停）；凭证独立文件 + 掩码隔离，admin 才可改配置。真实联调 23/23，单测 43 / API 67 / 协议 22 / 门禁全绿。详见「外部数据源」章节 |
+| 1.0.3 | 放宽外部 API 边界，接入免费影视元数据数据源：豆瓣网页端 / WMDB 镜像 / TMDB / TVmaze / 自定义兼容镜像，服务端代理检索、测试连接、一键补全；新增数据源配置页（平台切换、接入地址与密钥、状态与错误提示、启停）；凭证独立文件 + 掩码隔离，admin 才可改配置。真实联调 23/23，单测 43 / API 67 / 协议 22 / 门禁全绿。详见「外部数据源」章节 |
+| 1.0.4 | **当前交付版本**。落位本项目专属 Gitee / GitCode 双远端地址，README「关于与仓库地址」与应用「关于」页同步；包内 `repo-links.js` 一并更新。官方扩展门禁 errors 清空，双远端首次推送。`set-repo-urls.mjs` 固化「文档 HTTPS / remote SSH」分离，`build-fpk.js` 的 push 提示改为取真实分支名 |

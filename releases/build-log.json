@@ -25,5 +25,14 @@
     "fpk": "kwinklineup_1.0.3_all_20261109.fpk",
     "commit": "0071f58",
     "note": "接入免费影视元数据数据源与配置页"
+  },
+  {
+    "ts": "2026-11-14T02:54:40.740Z",
+    "appname": "kwinklineup",
+    "version": "1.0.4",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.4_all_20261114.fpk",
+    "commit": "91de592",
+    "note": "落位 Gitee / GitCode 双远端地址，包内关于页同步"
   }
 ]

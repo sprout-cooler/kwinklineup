@@ -36,18 +36,23 @@
 - `npm run build:fpk` 会依次跑：版本递增 → 版本同步 → 编码统一 → **阻断式结构门禁**
   → fnpack → 归档 → **产物字节级修补 + 回读自检** → build-log。
 - 官方扩展门禁 `python scripts/check_fpk_package.py kwinklineup` 单独运行；
-  它包含「关于与仓库地址」检查，需要用户提供本项目专属 Gitee/GitCode 地址。
+  它包含「关于与仓库地址」检查（B7），本项目该检查已通过。
 
-## 4. 仓库地址（待用户提供）
+## 4. 仓库地址（2026-11-14 已落位）
 
-按项目群铁律，**绝不臆造、绝不跨项目复用仓库 URL**。用户给出地址后运行：
+按项目群铁律，**绝不臆造、绝不跨项目复用仓库 URL**。本项目专属地址（用户提供、
+以 `git remote -v` 为唯一事实来源）：
 
-```bash
-node scripts/set-repo-urls.mjs --gitee <Gitee URL> --gitcode <GitCode URL>
-```
+| 远端 | 用途 | 文档 HTTPS 地址 | git remote（SSH 部署密钥） |
+|---|---|---|---|
+| `origin` | Gitee 主远端 | `https://gitee.com/cool_fashion_palace_2514978304/kwinklineup.git` | `git@gitee.com:cool_fashion_palace_2514978304/kwinklineup.git` |
+| `mirror` | GitCode 镜像 | `https://gitcode.com/qq_38832318/kwinklineup.git` | `git@gitcode.com:qq_38832318/kwinklineup.git` |
 
-该命令同步 README「关于与仓库地址」表格、`app/server/repo-links.js`（应用关于页）与
-git 双远端；**不执行 push**。在用户提供之前，README 与关于页如实显示「待用户提供」。
+- 文档 / 应用「关于」页展示 HTTPS 可点击地址（门禁 B7 正则要求）；
+  `git remote` 按项目群 `AGENTS.md §2`「URL 不含 token 明文、一律走 SSH」用 `git@host:...`。
+- 落位命令：`node scripts/set-repo-urls.mjs --gitee <Gitee URL> --gitcode <GitCode URL>`，
+  同步 README 表格、`app/server/repo-links.js` 与 git 双远端；**不执行 push**。
+- 发版流程：`commit → tag v<version> → git push origin <branch> --tags → git push mirror <branch> --tags`。
 
 ## 5. 验证分工
 

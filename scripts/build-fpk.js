@@ -539,11 +539,17 @@ function build(packDir, opts) {
     });
     // 6) 同步留档提醒：版本化 fpk 与构建记录必须提交 Git 并推双远端（只提醒、不自动提交）
     const builtVersion = readManifestVersion(dir) || "0.0.0";
+    // 分支名以实况为准，不能写死 main —— 本项目实际分支是 master，写死会把人带沟里。
+    let branch = "<当前分支>";
+    try {
+      const b = execFileSync("git", ["branch", "--show-current"], { cwd: ROOT, encoding: "utf8" }).trim();
+      if (b) branch = b;
+    } catch { /* 非 Git 仓库时保留占位符 */ }
     console.log(`\n🗄️  版本化 fpk 同步留档（只落 releases/、盘上不覆盖、git 里也留档）:`);
     console.log(`   git add releases/`);
     console.log(`   git commit -m "v${builtVersion}: <本次改动>"`);
     console.log(`   git tag -a v${builtVersion} -m "release v${builtVersion}"   # 版本号与 tag 强绑定，勿换号`);
-    console.log(`   git push origin main --tags && git push mirror main --tags`);
+    console.log(`   git push origin ${branch} --tags && git push mirror ${branch} --tags`);
 
     // 7) --tag：构建成功后自动打注解 tag，发版 tag 与包内版本号永远一致
     if (opts.tag) {
