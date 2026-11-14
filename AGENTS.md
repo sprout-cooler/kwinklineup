@@ -37,7 +37,7 @@
   不引外部字体 / 图标库、不加内联脚本、不放宽 CSP；主题偏好键 `kwinklineup.theme` 存 `localStorage`、
   未手动选过时跟随系统主题，不写进 `lineup.json`、不随账号同步；
   操作层必须同时支持 `:hover` 与 `:focus-within`，触屏 `@media (hover: none)` 常驻；
-  新增 `data-action` 必须同步加 switch case（现共 36 个）。设计契约见 `DESIGN.md` §10。
+  新增 `data-action` 必须同步加 switch case（现共 37 个）。设计契约见 `DESIGN.md` §10。
 - **封面与点击（1.0.7）**：示例数据封面是 `seed.js` 的 `placehold.co` 占位文字图，
   **不是**电影海报，也不是「豆瓣源没有封面数据」；真实海报只在刷新 / 导入后写入 `cover_url`。
   服务端 `baseHeaders()` 已有 `Referrer-Policy: no-referrer`，4 处外部封面 `<img>`
@@ -45,6 +45,16 @@
   豆瓣 URL 的 `sa_cv` / `sa_ct` 签名必须原样保留（剥掉只回 12 字节占位 PNG）。
   `.cover-wrap` 是 `data-action="item-detail"` 的 `role="button" tabindex="0"` 区域，
   新增内部元素时别破坏 `closest('[data-action]')` 的优先级（浮层按钮须先命中自身）。
+- **封面 URL 优先级与批量采用（1.0.8，归因更正）**：豆瓣返回两类封面，
+  `normalizeDoubanDetail()` 必须优先保留检索命中的 `qnmob3-sign…?sa_cv=…` 签名 URL
+  （`hit.coverUrl || d.cover_url || d.pic.large`），详情的 `imgN.doubanio.com` 静态值
+  只在检索无封面时兜底——静态 URL 在浏览器无 Referer 返回 418、本地 Referer 403，
+  写进库就显示不出来；`Referrer-Policy` / `referrerpolicy` 都救不了，
+  别再当成根因或修复手段（1.0.7 曾错误地把防盗链整体撤回，已更正，见 `docs/RESEARCH.md §10.4`）。
+  每次刷新会重新签发 URL；存量静态 URL 需重跑一次刷新改写。
+  刷新弹窗的 `refresh-accept-all` 把剩余 ambiguous 按 `candidates[0]` 自动写入，
+  无候选计 `skipped` 并继续；单个 `refresh-pick` 与批量路径共用 `writeConfirmed()`、
+  推进统一走 `advanceRefresh()`，改状态机时必须保证「点单个采用后继续下一条」。
 
 ## 3. 版本与产物
 

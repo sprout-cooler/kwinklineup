@@ -726,7 +726,8 @@
    */
   function refreshStats() {
     const s = refreshUi.stats;
-    return '自动填充 ' + s.applied + ' · 手动确认 ' + s.confirmed +
+    return '自动填充 ' + s.applied + ' · 批量采用 ' + s.autoAccepted +
+      ' · 手动确认 ' + s.confirmed +
       ' · 无变化 ' + s.unchanged + ' · 跳过 ' + s.skipped + ' · 失败 ' + s.failed;
   }
 
@@ -744,8 +745,9 @@
     if (!plan.items.length) { toast('没有可刷新的条目（需具备编辑权限）', true); return; }
     refreshUi = {
       running: true, busy: false, scope, queue: plan.items, index: 0,
-      stats: { applied: 0, confirmed: 0, unchanged: 0, skipped: 0, failed: 0 },
+      stats: { applied: 0, autoAccepted: 0, confirmed: 0, unchanged: 0, skipped: 0, failed: 0 },
       errors: [], log: [], pending: null, current: null, retryQ: '',
+      autoAccept: false,
       consecutiveFailures: 0, aborted: '', source: plan.source, truncated: plan.truncated
     };
     openDialog({
@@ -764,11 +766,15 @@
     const ui = refreshUi;
     const done = Math.min(ui.index, ui.queue.length);
     const total = ui.queue.length;
+    const left = Math.max(0, total - ui.index);
     const pct = total ? Math.round(done / total * 100) : 100;
     const pending = ui.pending;
     let html =
       '<p class="muted">仅使用当前启用的数据源 <b>' + esc(ui.source.id) + '</b>；' +
       '自动匹配成功的条目直接更新，只有不确定的条目才会请你确认。' +
+      (ui.autoAccept
+        ? ' <b>已开启「全部采用最佳候选」，剩余 ' + left + ' 条正在自动处理。</b>'
+        : ' 采用或跳过后会继续处理下一条，目前还剩 ' + left + ' 条。') +
       (ui.truncated ? ' 条目数超过单次上限，已截断。' : '') + '</p>' +
       '<div class="refresh-progress"><div class="refresh-bar"><span style="width:' + pct + '%"></span></div>' +
       '<b>' + done + ' / ' + total + '</b></div>' +
@@ -799,7 +805,15 @@
         '<input id="refresh-q" maxlength="80" placeholder="换个关键词重试">' +
         '<button type="button" class="btn btn-sm" data-action="refresh-retry">重新检索</button>' +
         '<button type="button" class="btn btn-sm" data-action="refresh-skip">跳过此条</button>' +
-        '</div></div>';
+        '</div>';
+      if (!ui.autoAccept) {
+        html += '<div class="refresh-bulk">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="refresh-accept-all">' +
+          '全部采用最佳候选（剩余 ' + left + ' 条）</button>' +
+          '<span class="muted">把剩余待确认条目按各自的最佳候选自动写入，不必逐条点。</span>' +
+          '</div>';
+      }
+      html += '</div>';
     } else if (ui.current && ui.running) {
       html += '<p class="refresh-current">正在处理：' + esc(ui.current.title) +
         (ui.current.year ? ' (' + esc(ui.current.year) + ')' : '') + ' …</p>';
@@ -863,6 +877,10 @@
           ui.log.push('– ' + it.title + '：元数据无变化');
         }
         advanceRefresh();
+      } else if (ui.autoAccept) {
+        // 「全部采用最佳候选」已开启：不再逐条弹窗，但仍由服务端重新检索并二次确认写入
+        await autoAdopt(ui, it, d);
+        advanceRefresh();
       } else {
         // 唯一需要用户介入的分支：不写入、不推进，等确认
         ui.pending = { item: it, q: d.q, reason: d.reason, candidates: d.candidates || [] };
@@ -882,27 +900,75 @@
     } finally { ui.busy = false; }
   }
 
+  /** 把一次已选定的候选写回条目。只负责写入与统计，不推进队列，便于手动 / 批量复用。 */
+  async function writeConfirmed(ui, item, q, candidate, bucket, note) {
+    try {
+      const d = await api('items/' + encodeURIComponent(item.id) + '/refresh', {
+        method: 'POST', body: { q, externalId: candidate.externalId }
+      });
+      if (d.status === 'applied') {
+        ui.stats[bucket]++;
+        ui.log.push('✓ ' + item.title + '：' + note);
+        return true;
+      }
+      ui.stats.failed++;
+      ui.errors.push(item.title + '：确认后仍未写入');
+      return false;
+    } catch (e) {
+      ui.stats.failed++;
+      ui.errors.push(item.title + '：' + errText(e));
+      ui.log.push('✗ ' + item.title + '：' + errText(e));
+      return false;
+    }
+  }
+
+  /** 批量模式下处理一条 ambiguous：采用评分最高的候选；无候选则跳过，不阻塞后续条目。 */
+  async function autoAdopt(ui, it, d) {
+    const best = (d.candidates || [])[0];
+    if (!best || !best.externalId) {
+      ui.stats.skipped++;
+      ui.log.push('– ' + it.title + '：无可用候选，自动跳过');
+      return;
+    }
+    const ok = await writeConfirmed(ui, it, d.q, best, 'autoAccepted',
+      '自动采用最佳候选「' + best.title + '」');
+    if (ok) ui.consecutiveFailures = 0;
+  }
+
   async function confirmRefresh(externalId) {
     const ui = refreshUi;
     if (!ui || !ui.pending || ui.busy) return;
     ui.busy = true;
     const p = ui.pending;
     try {
-      const d = await api('items/' + encodeURIComponent(p.item.id) + '/refresh', {
-        method: 'POST', body: { q: p.q, externalId }
-      });
-      if (d.status === 'applied') {
-        ui.stats.confirmed++;
-        ui.log.push('✓ ' + p.item.title + '：按你选中的候选更新');
-      } else {
-        ui.stats.failed++;
-        ui.errors.push(p.item.title + '：确认后仍未写入');
-      }
+      await writeConfirmed(ui, p.item, p.q, { externalId }, 'confirmed', '按你选中的候选更新');
       ui.consecutiveFailures = 0;
-    } catch (e) {
-      ui.stats.failed++;
-      ui.errors.push(p.item.title + '：' + errText(e));
-      ui.log.push('✗ ' + p.item.title + '：' + errText(e));
+    } finally { ui.busy = false; }
+    advanceRefresh();
+  }
+
+  /** 一键把剩余待确认条目按各自最佳候选自动采用，避免逐条点 N 次。 */
+  async function acceptAllRefresh() {
+    const ui = refreshUi;
+    if (!ui || !ui.running || ui.autoAccept) return;
+    ui.autoAccept = true;
+    const left = Math.max(0, ui.queue.length - ui.index);
+    ui.log.push('▶ 已开启「全部采用最佳候选」，自动处理剩余 ' + left + ' 条');
+    renderRefresh();
+    if (ui.busy) return; // 当前请求仍在进行，下一条会读到 autoAccept 标志
+    if (!ui.pending) { processNext(); return; }
+    const p = ui.pending;
+    ui.busy = true;
+    try {
+      const best = (p.candidates || [])[0];
+      if (best && best.externalId) {
+        await writeConfirmed(ui, p.item, p.q, best, 'autoAccepted',
+          '自动采用最佳候选「' + best.title + '」');
+        ui.consecutiveFailures = 0;
+      } else {
+        ui.stats.skipped++;
+        ui.log.push('– ' + p.item.title + '：无可用候选，自动跳过');
+      }
     } finally { ui.busy = false; }
     advanceRefresh();
   }
@@ -948,7 +1014,11 @@
       switch (a) {
         case 'theme-toggle': toggleTheme(); break;
         case 'dialog-close': {
-          if (refreshUi && refreshUi.running) refreshUi.running = false;
+          if (refreshUi && refreshUi.running) {
+            refreshUi.running = false;
+            const left = Math.max(0, refreshUi.queue.length - refreshUi.index);
+            if (left > 0) toast('刷新已中止，还有 ' + left + ' 条未处理', true);
+          }
           const r = $('dialog-root'); r.innerHTML = ''; break;
         }
         case 'about': showAbout(); break;
@@ -965,6 +1035,7 @@
           break;
         }
         case 'refresh-pick': await confirmRefresh(id); break;
+        case 'refresh-accept-all': await acceptAllRefresh(); break;
         case 'refresh-skip': skipRefresh(); break;
         case 'refresh-retry': retryRefresh(); break;
         case 'source-test': {

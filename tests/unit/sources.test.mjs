@@ -43,7 +43,7 @@ const DB_SUGGEST = [
 const REXXAR_ITEMS = [
   { layout: 'subject', target_type: 'movie', type_name: '电影', target_id: '1889243',
     target: { id: '1889243', title: '星际穿越', year: '2014',
-      cover_url: 'https://qnmob3-sign.doubanio.com/view/photo/large/public/p2614988097.jpg',
+      cover_url: 'https://qnmob3-sign.doubanio.com/view/photo/large/public/p2614988097.jpg?sa_cv=f8ec53fd8fddea98c0cda685af3eec26&sa_ct=6af83c99&imageView2/0/q/80/w/9999/h/120/format/jpg',
       card_subtitle: '美国 英国 加拿大 / 剧情 科幻 冒险 / 克里斯托弗·诺兰 / 马修·麦康纳',
       uri: 'douban://douban.com/movie/1889243' } },
   { layout: 'subject', target_type: 'tv', type_name: '电视剧', target_id: '7054120',
@@ -222,7 +222,7 @@ test('豆瓣 rexxar 检索：id/年份/封面归一化，target_type 区分 movi
   assert.equal(rows[0].title, '星际穿越');
   assert.equal(rows[0].year, 2014);
   assert.equal(rows[0].hint, 'movie');
-  assert.ok(rows[0].coverUrl.startsWith('https://'));
+  assert.ok(rows[0].coverUrl.includes('sa_cv='), 'rexxar 检索返回带签名的封面 URL');
   assert.ok(rows[0].sourceUrl.endsWith('/subject/1889243/'));
   assert.equal(rows[1].hint, 'tv');
   assert.equal(rows[1].title, '黑镜 第一季');
@@ -250,6 +250,23 @@ test('豆瓣详情：主创 / 简介 / 评分 / 类型映射，电影与综艺�
   assert.equal(variety.type, 'other', '真人秀在现有五值枚举里归 other，标签仍保留「真人秀」');
   assert.ok(variety.tags.includes('真人秀'));
   assert.equal(variety.rating, 8.8);
+});
+
+test('豆瓣详情优先保留检索命中的签名封面，不被详情静态海报覆盖（2026-11-14 实测根因）', () => {
+  const hit = META.normalizeRexxarSearch({ id: 'douban' }, REXXAR_ITEMS)[0];
+  const out = META.normalizeDoubanDetail(hit, DB_DETAIL);
+  assert.equal(out.coverUrl, hit.coverUrl,
+    '详情的 imgN.doubanio.com 静态海报（浏览器 418/403）不得覆盖检索签名 URL');
+  assert.ok(out.coverUrl.includes('qnmob3-sign.doubanio.com') && out.coverUrl.includes('sa_cv='));
+  assert.ok(!/^https:\/\/img\d+\.doubanio\.com/.test(out.coverUrl));
+  assert.equal(META.toItemInput(out, 'lst-x').cover_url, out.coverUrl,
+    '写入条目的 cover_url 必须就是可在浏览器加载的签名 URL');
+
+  const noCover = META.normalizeDoubanDetail({ ...hit, coverUrl: '' }, DB_DETAIL);
+  assert.equal(noCover.coverUrl, DB_DETAIL.cover_url, '检索没给封面时才回退详情静态 URL');
+  const neither = META.normalizeDoubanDetail(
+    { ...hit, coverUrl: '' }, { ...DB_DETAIL, cover_url: '', pic: { large: '' } });
+  assert.equal(neither.coverUrl, '');
 });
 
 test('doubanType：纪录片 / 动画 / 真人秀 / 剧集 / 电影的映射', () => {

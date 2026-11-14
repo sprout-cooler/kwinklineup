@@ -197,7 +197,15 @@ function normalizeDoubanDetail(hit, d) {
   out.director = names(d.directors, 3).join(' / ').slice(0, 120);
   out.cast = names(d.actors, 30);
   out.synopsis = clipMulti(d.intro, 2000);
-  out.coverUrl = pickUrl(d.cover_url || (d.pic && d.pic.large) || hit.coverUrl);
+  /* 2026-11-14 实测（curl + 真实浏览器）：
+   * · 详情接口的 cover_url / pic.large 是 imgN.doubanio.com 无签名静态海报，
+   *   浏览器从本地 / NAS 加载时 418（无 Referer）或 403（本地 IP Referer），
+   *   只有带豆瓣自家 Referer 才返回真图 → 写进库也显示不出来。
+   * · 检索命中的 coverUrl 多为 qnmob3-sign.doubanio.com 带 sa_cv / sa_ct 签名，
+   *   无 Referer 即 200，浏览器 <img> 可直接加载。
+   * 因此优先保留检索 URL，详情静态 URL 只在检索没给封面时兜底；
+   * 每次刷新都会重新检索并签发新 URL，等同于给封面续期。 */
+  out.coverUrl = pickUrl(hit.coverUrl || d.cover_url || (d.pic && d.pic.large));
   out.region = clip((Array.isArray(d.countries) ? d.countries : []).join(' / '), 60);
   out.tags = genres.slice(0, 20);
   out.rating = numOrNull(d.rating && d.rating.value);

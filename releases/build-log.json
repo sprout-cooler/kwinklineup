@@ -61,5 +61,14 @@
     "fpk": "kwinklineup_1.0.7_all_20261114.fpk",
     "commit": "0aa80ae",
     "note": "点击封面进详情 + 封面 Referrer 双保险 + 澄清示例占位图"
+  },
+  {
+    "ts": "2026-11-14T11:07:16.622Z",
+    "appname": "kwinklineup",
+    "version": "1.0.8",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.8_all_20261114.fpk",
+    "commit": "02a2e25",
+    "note": "修复刷新后封面不显示 + 全部采用最佳候选"
   }
 ]

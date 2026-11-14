@@ -239,49 +239,55 @@ TMDB 无 Key 返回真实 `HTTP 401 · Invalid API key`。
 真机验证项见 `docs/VERIFICATION.md` I 组。
 `docs/preview/ui-light.png` / `ui-dark.png` 是本地浏览器实拍，不是设计稿。
 
-### 10.4 封面可用性实测（2026-11-14，回答「是不是豆瓣源没有封面数据」）
+### 10.4 封面可用性实测与归因更正（2026-11-14，回答「刷新后为什么还是没封面」）
 
-用户看到海报网格里全是纯色英文文字图，怀疑当前启用的豆瓣源不返回封面。逐层取证：
+**这是一次归因更正。** 1.0.7 调研时只测了**检索结果的签名 URL**，据此写下
+「豆瓣图片域只在带本地 Referer 时 403，而本项目 `Referrer-Policy: no-referrer`
+不发 Referer，所以防盗链不触发；真正原因只是 `seed.js` 的 placehold 占位图」。
+用户反馈「刷新后还是没有封面」后，复跑一遍真实全局刷新，发现落库的 `cover_url`
+是**详情接口的无签名静态 URL**，与当时测的签名 URL 不是同一个地址。
+1.0.7 的结论**只对签名 URL 成立**，对详情静态 URL 不成立，在此更正。
 
-**① 豆瓣接口确实返回封面。** `curl` 请求
-`m.douban.com/rexxar/api/v2/search/movie?q=星际穿越&count=3` → HTTP 200 / 2461 字节，
-3 条 `target` 全部带 `cover_url`，例如
-`https://qnmob3-sign.doubanio.com/view/photo/large/public/p2614988097.jpg?sa_cv=…&sa_ct=…`。
-详情适配器还额外回填 `cover_url` / `pic.large`。
+**① 豆瓣接口确实返回封面。** `m.douban.com/rexxar/api/v2/search/movie?q=星际穿越`
+→ HTTP 200，每条 `target` 带 `cover_url`（带 `sa_cv` / `sa_ct` 签名）；
+详情 `m.douban.com/rexxar/api/v2/movie/{id}` 另返回 `cover_url` / `pic.large`
+（`imgN.doubanio.com` 无签名静态图）。
 
 **② 字段链路完整。** `META.toItemInput()` 把 `hit.coverUrl` 映射为 `cover_url`；
-`validateItem()` 接受该字段；刷新 `applyRefresh()` → `mergeMetadata()` 的
-`OVERWRITE` 含 `cover_url`；`tests/unit/refresh.test.mjs:267` 断言刷新后写入新封面。
+`applyRefresh()` → `mergeMetadata()` 的 `OVERWRITE` 含该字段。真实刷新探针落盘结果为
+`img3.doubanio.com/view/photo/m_ratio_poster/public/p2614988097.jpg`
+（说明写入的**不是**签名 URL）。所以「豆瓣源没有封面数据」与「字段没写进库」都不成立，
+`normalizeDoubanDetail()` 用详情静态值覆盖了检索签名值才是问题所在。
 
-**③ 图片 CDN 的 Referer 行为**（`curl`，同一张带签名的 `p2614988097.jpg`）：
+**③ 两类 URL 的可用性**（`curl` + 真实浏览器，同一张 `p2614988097.jpg`）：
 
-| Referer | HTTP / 响应 | 对应场景 |
-|---|---|---|
-| 不发送 | `200 image/jpeg 5848 B` | 本项目实际行为 |
-| `http://127.0.0.1:8787/` | `403 text/html 238 B` | 独立 TCP 形态若发送 Referer |
-| `http://192.168.1.10/app/kwinklineup/` | `403 text/html 238 B` | fnOS 网关 / 局域网 IP |
-| `https://m.douban.com/` | `200 image/jpeg 5848 B` | 豆瓣站内白名单 |
+| URL 形态 | 无 Referer | `http://127.0.0.1:8787/` | `http://192.168.1.10/app/kwinklineup/` | `https://m.douban.com/` | 浏览器 `<img>` |
+|---|---|---|---|---|---|
+| 签名 `qnmob3-sign…?sa_cv=…` | `200 jpeg 5848 B` | `403` | `403` | `200 jpeg` | **加载成功** `120×175` |
+| 静态 `img3.doubanio.com/…/m_ratio_poster` | **`418` 14 B 假图** | **`403` 238 B** | **`403`** | `200 jpeg 83810 B` | **失败**，Console `418` |
 
-**④ 但本项目不受影响。** `server.js:51` 自 1.0.0 起就在 `baseHeaders()` 返回
-`Referrer-Policy: no-referrer`；`curl -I` 实测响应头确认。浏览器实测中，
-**未加** `referrerpolicy` 的 `<img>` 也成功加载（`120×175`），说明浏览器确实没发 Referer。
-因此「防盗链挡住封面」不是本次现象的根因 —— 最初按 curl 403 作此推断属归因错误，已撤回。
+`img9` / `img2` 同源静态 URL 同样 418 / 403；换成真实 Chrome UA 结果不变（排除 UA 因素）。
+`sa_ct` 是签发时间戳的十六进制（`6af83c99` → 2026-11-14 18:48:57 GMT+8），
+30 分钟前签发的旧 URL 仍 `200`；**小时 / 天级长期有效性未验证**，不写成结论。
 
-**⑤ 真正根因。** `kwinklineup/app/server/seed.js:33` 的 `cover()` 生成
-`https://placehold.co/300x450/<色>/f8fafc?text=<片名>`，示例条目用的是
-**纯色底 + 英文片名的占位文字图**，从未从豆瓣取过封面；`docs/preview/ui-light.png` 里
-Friends / Inception / YourName / Interstellar 等即是。执行「全局刷新元数据」
-或「从数据源添加」才会把真实海报 URL 写进 `cover_url`。
+**④ 浏览器侧无法修复。** `<img referrerpolicy>` 只能「不发 / 发同源」，
+无法伪造 `https://m.douban.com/`；服务端 `Referrer-Policy: no-referrer` 让浏览器
+不发 Referer，静态 URL 仍返回 418。1.0.7 那句「`referrerpolicy` 是防反向代理覆盖
+响应头的双保险、不是根因修复」依然属实，但**当时把整个防盗链都排除掉是错的**。
+
+**⑤ 1.0.8 修复与实测。** `normalizeDoubanDetail()` 改为
+`pickUrl(hit.coverUrl || d.cover_url || d.pic.large)`，优先保留检索签名 URL；
+补单测断言「详情静态值不得覆盖检索签名值」。真实浏览器跑完整全局刷新：
+6 张卡片封面全部为 `qnmob3-sign…?sa_cv=…` 且 `complete && naturalWidth > 0`
+（`120×170~180`），静态 URL 0 张，Console 0 错误、图片错误 0 条。
 
 **⑥ 附带发现（如实记录，不做超范围推断）**：
 
 - 剥掉 `sa_cv` / `sa_ct` 签名 → HTTP 200 但 `image/png` 仅 **12 字节**（1×1 占位图），签名必须原样保留。
 - 无签名的 `img1.doubanio.com` / `img9.doubanio.com/view/photo/...` 返回 `418`，
   `qnmob3.doubanio.com` 隧道失败，不能替代签名 URL。
-- 约 2 分钟前抓取的旧签名仍返回 200；**小时 / 天级长期有效性未验证**，不写成结论。
-- `static.tvmaze.com` 无 Referer 返回 200；`image.tmdb.org` 本机 SSL 握手失败（与 §9 记录一致）。
-
-**落地取舍**：不是豆瓣源缺数据。1.0.7 给 4 处外部封面 `<img>` 显式声明
-`referrerpolicy="no-referrer"`，定位是**防止统一网关 / 用户反向代理覆盖响应头的双保险**，
-不是根因修复；另实现「点击封面进详情」。**示例封面是否改成真实海报属于数据内容取舍，
-未经用户拍板不擅自改动**（签名 URL 会过期，且会让初始数据依赖外网）。
+- `static.tvmaze.com` 无 Referer 返回 200；`image.tmdb.org` 本机 SSL 握手失败（与 §9 一致）。
+- 示例条目仍是 `seed.js:33` 的 `placehold.co` 纯色英文文字占位图，与本次 bug 是两回事；
+  是否换成真实海报属数据内容取舍，**未经用户拍板不擅自改动**。
+- 未采用「服务端图片代理」方案：能彻底绕开防盗链与签名过期，但要新增 API 端点，
+  属契约变更，留待用户决定；当前方案零新增端点、每次刷新自动续期签名。

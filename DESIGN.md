@@ -434,8 +434,17 @@ kwinklineup/                        # 仓库根（布局 A：包目录在子目�
 
 `refreshUi` 单例 + `processNext()` 串行推进；每条之间间隔 140ms（降低触发上游风控概率）；
 展示进度条、当前条目、成功 / 跳过 / 需确认 / 失败计数与逐条日志；
-支持「跳过本条」「换关键词重试」「采用这条候选」「中止」；
-**连续 3 次失败自动中止**，关闭弹窗即置 `running = false`，不再发后续请求。
+支持「跳过本条」「换关键词重试」「采用这条候选」「**全部采用最佳候选**」「中止」；
+**连续 3 次失败自动中止**，关闭弹窗即置 `running = false` 并提示剩余条数，不再发后续请求。
+
+**批量采用（1.0.8）**：`refreshUi.autoAccept` 为 `true` 时，`processNext()` 收到
+`ambiguous` 不再设置 `ui.pending`，而是取 `candidates[0]`（服务端已按匹配分降序）
+走 `writeConfirmed()` 再发一次 `POST items/:id/refresh`（带 `q` + `externalId`），
+仍由服务端重新检索定位并写入；`candidates` 为空则计 `skipped` 并继续下一条。
+计数单列 `stats.autoAccepted`（界面「批量采用 N」）。单条「采用」与批量路径
+复用同一个 `writeConfirmed()`，推进统一走 `advanceRefresh()`，因此
+**点单个「采用」后仍会继续处理下一条**，不会跳过其余待确认条目；
+进度文案显示「还剩 N 条」，避免误以为队列已结束。
 
 ### 9.7 失败语义
 
@@ -523,14 +532,24 @@ key / logout / info / grid / sliders / folder`）；`icon(name)` 生成 `<svg cl
 浏览器直连图片地址；加载失败走 `img.error` → `.broken` → `.cover-fallback`
 （片名前两字的渐变占位块）。
 
-**Referrer 契约**：`server.js` 的 `baseHeaders()` 自 1.0.0 起返回
-`Referrer-Policy: no-referrer`，所有跨站图片请求都不带 Referer。豆瓣图片域
-`qnmob3-sign.doubanio.com` 对本地 / NAS IP 的 Referer 返回 403，但本项目不会发送，
-实测封面可加载。1.0.7 在 `itemCard()`、`showItemDetail()`、数据源检索结果、刷新候选
-共 4 处 `<img>` 上显式写 `referrerpolicy="no-referrer"`，用途是**防止统一网关或用户反向代理
-覆盖 / 移除响应头**，不改变当前行为，也不放宽 CSP。豆瓣 URL 的 `sa_cv` / `sa_ct`
-签名必须原样保留（去掉只返回 12 字节占位 PNG）；实测签名 2 分钟内有效，
-**长期有效性未验证**，过期后走上述降级路径，重新刷新即可更新。
+**封面 URL 优先级（1.0.8，含归因更正）**：豆瓣返回两类封面，只有一类能在浏览器直接显示
+（2026-11-14 `curl` + 真实浏览器实测，同一张 `p2614988097.jpg`）：
+
+| 来源 | 形态 | 无 Referer | 本地 / NAS IP Referer | 豆瓣站内 Referer | 浏览器 `<img>` |
+|---|---|---|---|---|---|
+| 检索 `target.cover_url` | `qnmob3-sign.doubanio.com/…?sa_cv=…&sa_ct=…` | `200` 真图 | `403` | `200` 真图 | **加载成功** `120×175` |
+| 详情 `d.cover_url` / `d.pic.large` | `imgN.doubanio.com/…/m_ratio_poster/…` | **`418`（14 B 假图）** | **`403`** | `200` 真图 | **失败**，Console `418` |
+
+`normalizeDoubanDetail()` 取 `pickUrl(hit.coverUrl || d.cover_url || d.pic.large)`：
+优先保留检索签名 URL，详情静态值只在检索没给封面时兜底。
+**1.0.7 写的「防盗链不触发、已撤回」只对签名 URL 成立，对详情静态 URL 不成立，在此更正**——
+刷新时正是详情值覆盖了检索值，才导致「刷新后还是没有封面」。
+浏览器无法伪造 Referer（`<img referrerpolicy>` 只能不发 / 发同源），
+`server.js` 的 `Referrer-Policy: no-referrer` 与 4 处 `<img referrerpolicy="no-referrer">`
+用途是**防止统一网关或用户反向代理覆盖 / 移除响应头**，不是本问题的修复手段，也不放宽 CSP。
+签名 `sa_cv` / `sa_ct` 必须原样保留（剥掉只回 12 字节占位 PNG）；实测 30 分钟前签发的
+URL 仍 200，**小时 / 天级长期有效性未验证**，失效后走上述降级路径，重新刷新即可续期。
+**存量条目不会自动改写**：从 1.0.7 及更早版本升级后需再跑一次刷新。
 
 **点击封面进详情契约**：`.cover-wrap` 带 `data-action="item-detail" data-id` +
 `role="button" tabindex="0"` + `aria-label` / `title`，CSS 给 `cursor: pointer`
