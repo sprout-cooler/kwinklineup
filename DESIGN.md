@@ -551,6 +551,15 @@ key / logout / info / grid / sliders / folder`）；`icon(name)` 生成 `<svg cl
 URL 仍 200，**小时 / 天级长期有效性未验证**，失效后走上述降级路径，重新刷新即可续期。
 **存量条目不会自动改写**：从 1.0.7 及更早版本升级后需再跑一次刷新。
 
+**封面清晰度（2026-12-07 补充）**：上表里的 `120×175 / 5.8 KB` 不是图片源上限，
+而是检索接口在 `imageView2` 参数里写死了 `h/120`。签名 `sa_cv` / `sa_ct` 不覆盖该参数；
+同一张图把 `h` 改成 `600` 返回 `600×873 / 105 KB`，改成 `1200` 返回 `1080×1572 / 289 KB`，
+两者均 HTTP 200 且签名逐字不变。`normalizeDoubanSuggest()` 与 `normalizeRexxarSearch()`
+统一经 `upscaleDoubanCover()` 把小于 600 的 `h` 提到 600；静态 `imgN` URL、
+`placehold.co` 占位图与不含 `imageView2` 的地址不走这条路径。
+改动只影响新写入的 `cover_url`，存量条目仍需重跑一次刷新才能换成大图；
+单图体积由约 6 KB 增至约 100 KB，这是清晰度提升的确定代价。
+
 **点击封面进详情契约**：`.cover-wrap` 带 `data-action="item-detail" data-id` +
 `role="button" tabindex="0"` + `aria-label` / `title`，CSS 给 `cursor: pointer`
 与 `:focus-visible` 焦点环。仍走全局 `document` click 委托：命中浮层按钮时

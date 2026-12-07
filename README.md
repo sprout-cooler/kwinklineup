@@ -1,6 +1,6 @@
 # 片单 · kwinklineup
 
-**当前版本：1.0.8**
+**当前版本：1.0.13**
 
 一个只维护**元数据**的家庭影视片单应用：收藏和管理电影、剧集、纪录片、动画的标题、类型、年份、导演/演员、简介、封面链接、资料链接与标签。
 
@@ -78,8 +78,10 @@ npm run build:fpk      # 自动递增版本 → 同步版本 → 编码统一 �
 ```
 
 构建脚本会自动：`manifest.version` 递增、同步 6 处版本声明、统一 UTF-8/LF、
-把 `.fpk` 内 `cmd/*` 的执行位补成 0755（Windows 打包的必修补）、回读产物做正反双向断言、
-追加 `releases/build-log.json`。**不要手工 `fnpack build`**，会绕过版本递增与门禁。
+结构门禁 → fnpack 签名打包 → 校验 `checksums.json` → 只把外层 `cmd/*` 的 tar 头执行位补成 0755
+（不改任何文件字节，16 项校验和仍全部匹配；旧的 `finalize-fpk.py` 会重压内层而破坏签名，
+不可用于签名包）→ 回读产物做正反双向断言、追加 `releases/build-log.json`。
+**不要手工 `fnpack build`**，会绕过版本递增与门禁。
 
 安装到真机后的验证清单见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)（真机由你执行）。
 

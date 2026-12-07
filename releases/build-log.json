@@ -70,5 +70,41 @@
     "fpk": "kwinklineup_1.0.8_all_20261114.fpk",
     "commit": "02a2e25",
     "note": "修复刷新后封面不显示 + 全部采用最佳候选"
+  },
+  {
+    "ts": "2026-12-03T12:31:59.748Z",
+    "appname": "kwinklineup",
+    "version": "1.0.10",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.10_all_20261203.fpk",
+    "commit": "54fbce8",
+    "note": ""
+  },
+  {
+    "ts": "2026-12-07T08:17:43.147Z",
+    "appname": "kwinklineup",
+    "version": "1.0.11",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.11_all_20261207.fpk",
+    "commit": "54fbce8",
+    "note": "修复签名：去掉签名后改写包体的 finalize 步骤，改为校验和守卫"
+  },
+  {
+    "ts": "2026-12-07T08:34:06.195Z",
+    "appname": "kwinklineup",
+    "version": "1.0.12",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.12_all_20261207.fpk",
+    "commit": "54fbce8",
+    "note": "新增仓库入口按钮：点击跳转 Gitee 主仓库，被拦截时弹窗供复制"
+  },
+  {
+    "ts": "2026-12-07T13:39:46.486Z",
+    "appname": "kwinklineup",
+    "version": "1.0.13",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.13_all_20261207.fpk",
+    "commit": "54fbce8",
+    "note": ""
   }
 ]

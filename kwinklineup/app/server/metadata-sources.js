@@ -58,6 +58,25 @@ function stripHtml(s) {
     .replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * 豆瓣检索签名封面的清晰度修正（2026-12-07 本机实测）。
+ *
+ * rexxar 检索返回的 cover_url 在 imageView2 参数里写死 h/120，
+ * 实测该图只有 120×175 / 5.8 KB，放大到海报卡片必然模糊。
+ * 签名 sa_cv / sa_ct 校验的是路径与签名参数，imageView2 的 h 可单独调高且无需重签：
+ * 同一张图 h/600 → 600×873 / 105 KB，h/1200 → 1080×1572 / 289 KB，均 HTTP 200。
+ * 只放大 h 小于 600 的签名 URL；静态 imgN URL 与占位图原样返回，避免误改。
+ */
+const DOUBAN_COVER_MIN_HEIGHT = 600;
+function upscaleDoubanCover(url) {
+  const v = String(url || '');
+  if (!/qnmob3-sign\.doubanio\.com\//.test(v)) return v;
+  return v.replace(/(imageView2\/[^?]*?\/h\/)(\d+)/, (whole, prefix, height) => {
+    const n = Number(height);
+    return Number.isFinite(n) && n > 0 ? prefix + String(Math.max(n, DOUBAN_COVER_MIN_HEIGHT)) : whole;
+  });
+}
+
 function buildUrl(cfg, pathAndQuery, useDetail = false) {
   const base = String((useDetail ? (cfg.detailBaseUrl || cfg.baseUrl) : cfg.baseUrl) || '').replace(/\/+$/, '');
   if (!base) throw new SourceError('未配置接入地址，请先在数据源配置页填写');
@@ -151,7 +170,7 @@ function normalizeDoubanSuggest(cfg, rows) {
     h.title = clip(x && x.title, 120);
     h.originalTitle = clip(x && x.sub_title && x.sub_title !== x.title ? x.sub_title : '', 120);
     h.year = yearOf(x && x.year);
-    h.coverUrl = pickUrl(x && x.img);
+    h.coverUrl = upscaleDoubanCover(pickUrl(x && x.img));
     h.sourceUrl = id ? `https://movie.douban.com/subject/${encodeURIComponent(id)}/` : '';
     h.referenceLinks = h.sourceUrl ? [{ label: '豆瓣条目', url: h.sourceUrl }] : [];
     // subject_suggest 的 type 对综艺也返回 movie（实测），用 episode 作剧集 hint，详情再定类型
@@ -178,7 +197,7 @@ function normalizeRexxarSearch(cfg, rows) {
     h.externalId = id;
     h.title = clip(x.title, 120);
     h.year = yearOf(x.year);
-    h.coverUrl = pickUrl(x.cover_url);
+    h.coverUrl = upscaleDoubanCover(pickUrl(x.cover_url));
     // enrich 依 hint 决定先拉 movie 还是 tv 详情，猜错也会自动换另一种再试
     h.hint = /tv/i.test(String((row && row.target_type) || '')) ? 'tv' : 'movie';
     h.sourceUrl = id ? `https://movie.douban.com/subject/${encodeURIComponent(id)}/` : '';
@@ -202,7 +221,8 @@ function normalizeDoubanDetail(hit, d) {
    *   浏览器从本地 / NAS 加载时 418（无 Referer）或 403（本地 IP Referer），
    *   只有带豆瓣自家 Referer 才返回真图 → 写进库也显示不出来。
    * · 检索命中的 coverUrl 多为 qnmob3-sign.doubanio.com 带 sa_cv / sa_ct 签名，
-   *   无 Referer 即 200，浏览器 <img> 可直接加载。
+   *   无 Referer 即 200，浏览器 <img> 可直接加载；检索归一化阶段已把
+   *   imageView2 的 h/120 提到 h/600（详见 upscaleDoubanCover）。
    * 因此优先保留检索 URL，详情静态 URL 只在检索没给封面时兜底；
    * 每次刷新都会重新检索并签发新 URL，等同于给封面续期。 */
   out.coverUrl = pickUrl(hit.coverUrl || d.cover_url || (d.pic && d.pic.large));
@@ -472,5 +492,5 @@ module.exports = {
   SourceError, ADAPTERS, testConnection, search, enrich, toItemInput,
   // 归一化函数导出供单测直接吃真实响应样本
   normalizeDoubanSuggest, normalizeRexxarSearch, normalizeDoubanDetail, normalizeWmdb,
-  normalizeTmdb, normalizeTvmazeShow, safeTarget, doubanType
+  normalizeTmdb, normalizeTvmazeShow, safeTarget, doubanType, upscaleDoubanCover
 };

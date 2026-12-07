@@ -39,7 +39,7 @@ function walk(dir) {
   }
 }
 walk(PACK);
-// cmd/* 在 Windows 上尽量补执行位（真正生效的是 finalize-fpk.py 对产物 tar 头的修补）
+// cmd/* 在 Windows 上尽量补执行位（真正生效的是 fix-fpk-permissions.py 对签名包 tar 头的修补）
 for (const name of fs.readdirSync(path.join(PACK, 'cmd'))) {
   try { fs.chmodSync(path.join(PACK, 'cmd', name), 0o755); } catch { /* Windows 忽略 */ }
 }

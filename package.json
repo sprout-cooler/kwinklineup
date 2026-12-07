@@ -1,6 +1,6 @@
 {
   "name": "kwinklineup",
-  "version": "1.0.8",
+  "version": "1.0.13",
   "private": true,
   "description": "片单：只维护影视元数据的家庭多用户片单应用（fpk + Docker 双形态）",
   "scripts": {

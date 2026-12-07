@@ -228,6 +228,39 @@ test('豆瓣 rexxar 检索：id/年份/封面归一化，target_type 区分 movi
   assert.equal(rows[1].title, '黑镜 第一季');
 });
 
+test('豆瓣签名封面放大：h/120 提升为 h/600，签名与其余参数逐字保留', () => {
+  const raw = REXXAR_ITEMS[0].target.cover_url;
+  const rows = META.normalizeRexxarSearch({ id: 'douban' }, REXXAR_ITEMS);
+  const out = rows[0].coverUrl;
+  assert.ok(!raw.includes('/h/600/'), '样本本身应是上游返回的 120px 小图');
+  assert.ok(out.includes('/h/600/format/jpg'), '检索小图应放大到 600px');
+  assert.ok(!out.includes('/h/120/'));
+  for (const part of ['sa_cv=f8ec53fd8fddea98c0cda685af3eec26', 'sa_ct=6af83c99',
+    'imageView2/0/q/80/w/9999/', 'p2614988097.jpg']) {
+    assert.ok(out.includes(part), `放大不得改动：${part}`);
+  }
+});
+
+test('封面放大只处理豆瓣签名图：静态图 / 占位图 / 已放大图原样返回', () => {
+  const signed = REXXAR_ITEMS[0].target.cover_url;
+  assert.equal(META.upscaleDoubanCover(''), '');
+  assert.equal(META.upscaleDoubanCover(DB_SUGGEST[0].img), DB_SUGGEST[0].img);
+  assert.equal(META.upscaleDoubanCover(DB_DETAIL.cover_url), DB_DETAIL.cover_url);
+  const big = signed.replace('/h/120/', '/h/1200/');
+  assert.equal(META.upscaleDoubanCover(big), big, '上游已给大图时不降低清晰度');
+  const noParam = signed.replace(/&imageView2.*$/, '');
+  assert.equal(META.upscaleDoubanCover(noParam), noParam, '无 imageView2 时不臆造参数');
+});
+
+test('放大后的封面经详情合并与 toItemInput 仍落库为合法 URL', () => {
+  const hit = META.normalizeRexxarSearch({ id: 'douban' }, REXXAR_ITEMS)[0];
+  const out = META.normalizeDoubanDetail(hit, DB_DETAIL);
+  assert.equal(out.coverUrl, hit.coverUrl, '放大后的检索签名 URL 不得被详情静态图覆盖');
+  const input = META.toItemInput(out, 'lst-x');
+  assert.equal(input.cover_url, hit.coverUrl);
+  assert.equal(validateItem(input).ok, true);
+});
+
 test('豆瓣 rexxar 空 items / 非法行不抛错', () => {
   assert.deepEqual(META.normalizeRexxarSearch({ id: 'douban' }, []), []);
   assert.deepEqual(META.normalizeRexxarSearch({ id: 'douban' }, [null, {}, { target: null }]), []);

@@ -20,6 +20,7 @@ const { Store } = require('./store');
 const { handle } = require('./api');
 const { resolveIdentity } = require('./auth');
 const { APP_VERSION } = require('./version');
+const REPO_LINKS = require('./repo-links');
 
 const MAX_BODY = 1024 * 1024; // 1 MiB，元数据足够，挡掉超大请求
 
@@ -91,14 +92,17 @@ function readBody(req) {
   });
 }
 
-/** index.html 的 <base href> 与版本号由服务端注入（C5） */
+/** index.html 的 <base href>、版本号与仓库地址由服务端注入（C5） */
 function serveIndex(res) {
   const file = path.join(env.staticDir, 'index.html');
   if (!fs.existsSync(file)) return sendText(res, 500, 'index.html missing');
   const base = env.gatewayPrefix ? `${env.gatewayPrefix}/` : '/';
+  // 仓库地址的唯一事实来源是 repo-links.js；前端只读注入值，不在脚本里硬编码。
+  const repoUrl = String(REPO_LINKS.GITEE_URL || '').replace(/\.git$/, '');
   const html = fs.readFileSync(file, 'utf8')
     .replace(/__BASE_HREF__/g, base)
-    .replace(/__APP_VERSION__/g, APP_VERSION);
+    .replace(/__APP_VERSION__/g, APP_VERSION)
+    .replace(/__REPO_URL__/g, repoUrl);
   const payload = Buffer.from(html, 'utf8');
   res.writeHead(200, baseHeaders({
     'Content-Type': 'text/html; charset=utf-8',

@@ -526,9 +526,32 @@ function build(packDir, opts) {
 
     // 4) 强制归档到 releases/：移动（不留残骸）+ 版本化命名 + 不覆盖历史
     const dst = archiveToReleases(dir, target);
-    // 4b) 产物字节级修补 + 回读校验：去 BOM/CRLF、补 cmd/* 执行位、正反双向断言
-    //     （Windows 上 fnpack 产出的 tar 头全是 0666，不补执行位装到 fnOS 起不来）
-    runStep([PY, "scripts/finalize-fpk.py", dst], "产物字节级修补与自检");
+    // 4b) 签名完整性守卫：checksums.json 必须与包内实际字节一致。
+    //     禁止在签名后改动任何文件内容 —— checksums 连 app.tgz 本身都记录了哈希。
+    //     编码与结构门禁已在签名前的 normalize-encoding.mjs / check-package.mjs 完成。
+    const integrityCheck = `
+import hashlib, json, sys, tarfile
+fpk = sys.argv[1]
+with tarfile.open(fpk, "r:gz") as t:
+    sums = json.loads(t.extractfile("META-INF/checksums.json").read())
+    rec = {x["path"]: x["sha256"] for x in sums["files"]}
+    bad = []
+    for n in rec:
+        try:
+            if hashlib.sha256(t.extractfile(n).read()).hexdigest() != rec[n]:
+                bad.append(n)
+        except Exception:
+            bad.append(n + "(missing)")
+    if bad:
+        sys.exit("签名包校验和不一致: " + ", ".join(bad))
+    print("签名完整性 OK：%d 项 checksums 全部匹配" % len(rec))
+`;
+    execFileSync(PY, ["-c", integrityCheck, dst], { cwd: ROOT, stdio: "inherit" });
+
+    // 4c) Windows 上 fnpack 把 tar 头统一写成 0666，cmd/* 无执行位则 fnOS 起不来。
+    //     实测：只改外层 cmd/* 的 mode、文件字节原样写回，16 项 checksums 仍全部匹配；
+    //     旧的 finalize-fpk.py 会重压内层 app.tgz，必然破坏该哈希，不可用于签名包。
+    runStep([PY, "scripts/fix-fpk-permissions.py", dst], "执行位修补与签名复核");
     // 5) 写入可追溯构建记录
     appendBuildLog(dir, {
       appname: path.basename(dir),
