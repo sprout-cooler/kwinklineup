@@ -51,6 +51,16 @@ npm run dev
 
 ## 2. Docker 部署（两种形态共用同一份源码/镜像）
 
+### 2.0 Docker Hub 官方镜像（推荐给第三方 NAS / 普通 Linux / Windows）
+
+```bash
+docker compose -f deploy/docker-compose.hub.yaml up -d
+# 访问 http://<宿主IP>:8787；数据在 ./data，首次启动会种入演示账号，部署后请立即改密
+```
+
+发布线：`bash scripts/publish-image.sh`。脚本从 `kwinklineup/manifest` 读取版本，
+构建 `kwink/kwinklineup:<版本>` 与 `:latest`，推送后拉取回读并核对 digest。
+
 ### 2.1 独立 Docker · Linux / 第三方 NAS
 
 ```bash
