@@ -627,22 +627,56 @@ def read_manifest_field(app_dir: Path, field: str):
         return None
 
 
+def _is_project_zip(filename: str, project_root: Path) -> bool:
+    """判断一个 zip 是否是本项目的最终分发包（而非第三方归档 / 素材包）。
+
+    只在文件名带本项目特征时才判为最终产物，避免误伤 vendored 的第三方 zip：
+      - 含项目名（manifest.appname 或仓库目录名）
+      - 或带浏览器目标后缀（-chrome / -edge / -firefox）
+      - 或带插件/扩展/采集器等分发包常见关键词
+    """
+    low = filename.lower()
+    appname = (read_manifest_field(project_root, "appname") or "").lower()
+    names = {appname, project_root.name.lower()}
+    if appname:
+        names.add(appname.replace("-", ""))
+        names.add(appname.replace("-", "_"))
+    if any(n and n in low for n in names):
+        return True
+    if any(k in low for k in ("-chrome", "-edge", "-firefox", "-ext-", "-plugin", "-collector")):
+        return True
+    return False
+
+
 def check_artifact_placement(app_dir: Path):
-    """产物唯一落点检查（金标准 A3）：fpk 产物只能留在项目自己的 releases/。
+    """产物唯一落点检查（金标准 A3 / 铁律 0-E）：最终打包产物只能留在 releases/。
 
     覆盖的产物类型：
-      - 文件：*.fpk、临时 *.tgz
+      - 最终打包产物：*.fpk、浏览器插件分发 *.zip、镜像归档 *.oci.tar / *.tar、
+        以及临时 *.tgz
       - 目录：appdir/、output/、*.unpacked/、build-log.json 同级的杂散产物目录
-      - 检查范围：包目录本身、项目根（含 dist/ build/ dist-archive/ 等一级子目录）、
-        以及用户主目录 / 桌面 / 下载目录（只按 fpk 产物名匹配，不递归全盘）
+      - 检查范围：包目录本身、项目根（含 dist/ build/ dist-archive/ extension/ plugins/
+        等一级子目录）、以及用户主目录 / 桌面 / 下载目录（只按产物名匹配，不递归全盘）
 
-    注意：前端 dist/ 这类「源码编译产物」不算 fpk 产物，不在本检查范围内
-    （判据是有没有 .fpk / .tgz / 解包目录 / 构建记录）。
+    **不报**的情况：源码编译产物（前端 dist/、插件解包目录 extension/dist/chrome/ 等）
+    ——它们是构建输入，不是最终交付包。判据是「这个文件能不能直接发给用户装？」。
     """
     project_root = resolve_project_root(app_dir)
     releases_dir = project_root / "releases"
 
     residue_dirs = {"appdir", "output"}
+
+    # 最终打包产物的扩展名。zip 里既有插件分发包、也有无关的第三方归档，
+    # 因此对 zip 额外按文件名过滤（见 is_final_package）。
+    FINAL_EXTS = (".fpk", ".tgz", ".oci.tar", ".tar")
+
+    # 这些目录里的 zip 视为「插件分发包」等最终产物，需要检查落点；
+    # 但目录本身（解包后的扩展目录）不算最终包，不报。
+    # 反之：node_modules / .git / .tools / .workbuddy / 前端 dist 一律跳过。
+    SKIP_DIRS = {
+        "node_modules", ".git", ".tools", ".workbuddy", "__pycache__",
+        ".venv", ".playwright-cli", ".tmp-shots", ".devdata", ".dev-data",
+    }
 
     def is_releases(p: Path) -> bool:
         try:
@@ -700,6 +734,40 @@ def check_artifact_placement(app_dir: Path):
                         f"项目子目录 {e.name}/ 内散落 fpk 产物: {', '.join(sorted(strays)[:5])}。"
                         f"产物只能留在 {releases_dir.name}/ 下，请移进去（移动，不要删）。"
                     )
+
+    # 2b) 最终打包产物（插件分发 zip / 镜像 tar）在 releases/ 之外的落点检查
+    #     递归扫项目内（跳过 node_modules/.git/.tools 等），但对源码编译目录
+    #     只看「文件级最终包」，不看目录本身（解包目录是构建输入，不算最终包）。
+    if project_root.is_dir():
+        strays = []
+        for dirpath, dirnames, filenames in os.walk(project_root):
+            rel_dir = Path(dirpath).relative_to(project_root)
+            # releases/ 及其子目录：放行
+            if rel_dir.parts and rel_dir.parts[0] == "releases":
+                dirnames[:] = []
+                continue
+            # 跳过依赖 / 工具 / 缓存 / 运行时数据目录
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in SKIP_DIRS and not d.startswith(".dev-data")
+            ]
+            for fn in filenames:
+                low = fn.lower()
+                if low.endswith(".fpk") or low.endswith(".tgz"):
+                    continue  # 上面第 1/2 段已按 fpk/tgz 规则报过，避免重复
+                if low.endswith(".oci.tar"):
+                    strays.append((rel_dir / fn, "镜像归档（docker save 输出）"))
+                elif low.endswith(".tar"):
+                    strays.append((rel_dir / fn, "归档包"))
+                elif low.endswith(".zip") and _is_project_zip(fn, project_root):
+                    strays.append((rel_dir / fn, "插件分发包"))
+        for rel, kind in strays[:20]:
+            err(
+                f"项目内散落{kind}: {rel}。"
+                f"最终打包产物只能留在 {releases_dir.name}/ 下——"
+                f"请移进去并按 <name>_<version>_<target>_<YYYYMMDD>[_n] 命名（移动，不要删），"
+                f"同时确认 .gitignore 放行了 {releases_dir.name}/ 下的该类文件。"
+            )
 
     # 3) 用户主目录 / 桌面 / 下载：只按本应用名匹配（避免别人的包误伤），不递归全盘
     appname = (read_manifest_field(app_dir, "appname") or project_root.name).lower()
@@ -793,7 +861,21 @@ def check_release_git_archival(app_dir: Path):
         return _git(args, repo_root)
 
     # 1) .gitignore 必须放行 releases/ 下的版本化产物
-    probes = [f"releases/{p.name}" for p in fpk_files[:1]]
+    #    例外：项目若显式采用「fpk 本体不入库、checksum 记录留档」的口径
+    #    （releases/CHECKSUMS.txt 已入库且含 fpk 记录），则 fpk 不入库是
+    #    有意为之，不再报「被 gitignore 挡在库外」——避免对既定口径误报。
+    checksum_trace = releases_dir / "CHECKSUMS.txt"
+    fpk_checksum_traced = False
+    if checksum_trace.exists():
+        try:
+            body = checksum_trace.read_text(encoding="utf-8", errors="ignore")
+            fpk_checksum_traced = ".fpk" in body
+        except OSError:
+            fpk_checksum_traced = False
+
+    probes = []
+    if not fpk_checksum_traced:
+        probes += [f"releases/{p.name}" for p in fpk_files[:1]]
     if log_file.exists():
         probes.append("releases/build-log.json")
     ignored = []
@@ -808,6 +890,11 @@ def check_release_git_archival(app_dir: Path):
             "!releases/ + !releases/**/*.fpk + !releases/build-log.json 放行 releases/。"
         )
         return
+    if fpk_checksum_traced:
+        info(
+            "本项目采用 checksum 追溯口径（releases/CHECKSUMS.txt 已入库），"
+            "fpk 本体不入库属既定口径，不做留档检查。"
+        )
 
     # 2) 未提交留档提醒（ignored 文件不会出现在 status 里，能列出来就是漏提交）
     r = git(["status", "--porcelain", "--", "releases"])

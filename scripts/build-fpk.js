@@ -341,9 +341,9 @@ function archiveToReleases(packDir, fpkPath) {
 }
 
 /**
- * 清理 fpk 构建中间产物：appdir/、output/、*.unpacked/。
- * 只删「可重新生成」的中间目录，不删前端 dist/ 这类源码编译产物，
- * 也不删任何 .fpk（历史包要保留，只提示归档）。
+ * 清理 fpk 构建中间产物：appdir/、output/、*.unpacked/、未版本化的 *.fpk、临时 *.tgz。
+ * 只删「可重新生成」的中间物，不删前端 dist/ 这类源码编译产物，
+ * 也不删 releases/ 里的历史包（那些要保留留档）。
  */
 function cleanupBuildResidue(packDir, projectRoot) {
   const residueDirNames = ["appdir", "output"];
@@ -372,6 +372,11 @@ function cleanupBuildResidue(packDir, projectRoot) {
         }
       } else if (e.isFile() && /\.fpk$/i.test(e.name)) {
         strayFpk.push(p);
+      } else if (e.isFile() && /\.tgz$/i.test(e.name)) {
+        // fnpack 打包时的内层 tar（未版本化的中间物）—— 可再生，直接清。
+        // releases/ 里的历史包不受影响（上面已跳过 releases/）。
+        fs.rmSync(p, { force: true });
+        removed.push(p);
       }
     }
   }
@@ -391,7 +396,9 @@ function cleanupBuildResidue(packDir, projectRoot) {
  * 把本次构建追加到 ../releases/build-log.json，保证每一个 fpk 安装包可追溯。
  */
 function appendBuildLog(packDir, { appname, version, platform, fpkFile, note }) {
-  const releasesDir = path.join(packDir, "..", "releases");
+  // 用 resolveProjectRoot 而非 packDir/.. —— 布局 B（包目录就是仓库根）下
+  // 后者会把 releases/ 拼到仓库外面，build-log 落到别处、留档失效
+  const releasesDir = path.join(resolveProjectRoot(packDir), "releases");
   fs.mkdirSync(releasesDir, { recursive: true });
   const logPath = path.join(releasesDir, "build-log.json");
 

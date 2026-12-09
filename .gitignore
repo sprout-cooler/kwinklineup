@@ -27,6 +27,8 @@ output/
 # ……但 releases/ 下的「版本化发布包」与构建记录必须放行并提交留档
 !releases/
 !releases/**/*.fpk
+!releases/**/*.zip
+!releases/**/*.tar
 !releases/build-log.json
 
 # 含账号/密码/Token 的向导值文件，绝对禁止提交
