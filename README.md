@@ -1,6 +1,6 @@
 # 片单 · kwinklineup
 
-**当前版本：1.0.13**
+**当前版本：1.0.14**
 
 一个只维护**元数据**的家庭影视片单应用：收藏和管理电影、剧集、纪录片、动画的标题、类型、年份、导演/演员、简介、封面链接、资料链接与标签。
 
@@ -8,6 +8,14 @@
 > 封面链接与资料链接只是 URL 字符串，服务端从不请求它们；前端图片加载失败时降级为 CSS 占位块。
 
 功能：片单创建/编辑/删除、影视条目管理、按类型/年份/标签/状态筛选与排序、家庭多用户与共享片单、协作者权限、每位成员私有的「待看/已看」+ 评分 + 影评（保留所属用户与记录时间）、基础数据校验、示例元数据、亮 / 暗双主题与海报优先的现代界面。
+
+---
+
+## 更新说明
+
+| 版本 | 日期 | 变更要点 |
+|---|---|---|
+| 1.0.14 | 2026-12-12 | 顶栏标题旁新增带边框的版本徽章，右下角原来的「源码」浮动按钮收敛成同一个胶囊里的「源码 + 检查更新」两个按钮；新增服务端接口 `GET /api/update-check` 代理 Gitee 发行版查询（前端 CSP `connect-src 'self'` 不变，浏览器不直连外部）；有新版时弹窗说明并引导去飞牛应用中心更新（附发行版地址与复制），取不到更新源或外网不通时降级为「请到应用中心更新」，不白屏不报错；仓库入口的交互从项目内联实现换成项目群共享脚本 `app/www/assets/fn-app-chrome.js`（源文件 `_shared/fn-app-chrome.js`） |
 
 ---
 
@@ -466,16 +474,16 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 内容 |
 |---|---
-| 未发布 | 2026-12-09 | releases/ 只保留最新版本：新增 `scripts/prune-releases.mjs`（按应用/插件分组只留最高版本，旧品牌归一，元数据不动），`release.mjs` 发布成功后自动清理（`--no-prune` 可跳过）；清理 releases/ 历史包 166 个，仅留 14 个当前版本包，三平台发行版附件不受影响 |
-| 未发布 | 移除 CI 发布路线，只保留本地一键发三平台：删除 `.github/workflows/publish-release.yml`（不再需要 Actions 与 Secrets），改由 `node scripts/release.mjs` 一键完成提交 → 打 tag → 推 tag → 发三平台发行版；发布流程与踩坑文档同步更新 |
+| 1.0.14 | 2026-12-09 | releases/ 只保留最新版本：新增 `scripts/prune-releases.mjs`（按应用/插件分组只留最高版本，旧品牌归一，元数据不动），`release.mjs` 发布成功后自动清理（`--no-prune` 可跳过）；清理 releases/ 历史包 166 个，仅留 14 个当前版本包，三平台发行版附件不受影响 |
+| 1.0.14 | 移除 CI 发布路线，只保留本地一键发三平台：删除 `.github/workflows/publish-release.yml`（不再需要 Actions 与 Secrets），改由 `node scripts/release.mjs` 一键完成提交 → 打 tag → 推 tag → 发三平台发行版；发布流程与踩坑文档同步更新 |
 
-| 未发布 | 发版流程收拢：新增铁律 0-H「开发完直接发三平台」——开发完成的标志是用户能下载到这一版，`node scripts/release.mjs` 一键走完提交 → 打 tag → 推 tag → 发发行版；发布后强制匿名读回 + 下载比对 sha256 + 重跑验幂等；另附《发行版发布-踩坑与经验》22 条真坑文档（项目群根目录） |
+| 1.0.14 | 发版流程收拢：新增铁律 0-H「开发完直接发三平台」——开发完成的标志是用户能下载到这一版，`node scripts/release.mjs` 一键走完提交 → 打 tag → 推 tag → 发发行版；发布后强制匿名读回 + 下载比对 sha256 + 重跑验幂等；另附《发行版发布-踩坑与经验》22 条真坑文档（项目群根目录） |
 
-| 未发布 | 新增本地一键发三平台入口 `scripts/release.mjs`：一条命令完成提交 → 打 tag → 推 tag → 发三平台发行版；令牌存用户级目录（`~/.workbuddy/credentials/fpk-release/tokens.enc（Windows DPAPI 加密）`，项目内不可能被 git 收进去）；自动提交带安全护栏，工作区里「文件被删除」的项不会被顺手提交 |
+| 1.0.14 | 新增本地一键发三平台入口 `scripts/release.mjs`：一条命令完成提交 → 打 tag → 推 tag → 发三平台发行版；令牌存用户级目录（`~/.workbuddy/credentials/fpk-release/tokens.enc（Windows DPAPI 加密）`，项目内不可能被 git 收进去）；自动提交带安全护栏，工作区里「文件被删除」的项不会被顺手提交 |
 
-| 未发布 | 发行版自动发布：新增 `scripts/publish-release.mjs` 与 `.github/workflows/publish-release.yml`，推 tag 后由 CI 把 fpk 与插件 zip 发到 GitHub / Gitee / GitCode 三平台「发行版」并挂附件（幂等，不覆盖同名附件） |
+| 1.0.14 | 发行版自动发布：新增 `scripts/publish-release.mjs` 与 `.github/workflows/publish-release.yml`，推 tag 后由 CI 把 fpk 与插件 zip 发到 GitHub / Gitee / GitCode 三平台「发行版」并挂附件（幂等，不覆盖同名附件） |
 
-| 未发布 | 产物落点统一：最终打包产物（fpk / 插件分发 zip / 镜像归档）只落 `releases/`，其余目录不留最终包；落点校验覆盖 zip/tar |
+| 1.0.14 | 产物落点统一：最终打包产物（fpk / 插件分发 zip / 镜像归档）只落 `releases/`，其余目录不留最终包；落点校验覆盖 zip/tar |
 | 1.0.0 | 源码基线（首次提交，未产出 fpk）：片单/条目 CRUD、筛选排序、家庭多用户与权限、共享片单协作者、个人状态评分影评隔离、示例元数据、基础数据校验、fpk + 独立 Docker 双形态 |
 | 1.0.1 | 首个 fpk 产物。构建时 `finalize-fpk.py` 初版误判 fnpack 两层布局导致自检失败；按 `tar -tzf` 实测布局修正脚本后，对本产物做字节级修补并回读校验通过（`cmd/*` 全部 0755） |
 | 1.0.2 | 修正产物修补脚本、SPA 无扩展名路由回落、网关非 ASCII 用户名容错；补齐协议层断言并重跑完整打包流水线 |
