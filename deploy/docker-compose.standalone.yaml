@@ -14,7 +14,7 @@ services:
     build:
       context: ../kwinklineup/app
       dockerfile: docker/Dockerfile
-    image: kwinklineup:1.0.14
+    image: kwinklineup:1.0.15
     container_name: kwinklineup
     restart: unless-stopped
 
@@ -25,7 +25,7 @@ services:
       - DATA_DIR=/data
       - STATIC_DIR=/srv/www
       - PORT=8787
-      - APP_VERSION=1.0.14
+      - APP_VERSION=1.0.15
       - SEED_DEMO=1
       # GATEWAY_PREFIX / SOCKET_PATH 一个都不设 —— 见文件头说明。
 

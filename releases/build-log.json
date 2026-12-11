@@ -115,5 +115,14 @@
     "fpk": "kwinklineup_1.0.14_all_20261211_1.fpk",
     "commit": "4276bde",
     "note": ""
+  },
+  {
+    "ts": "2026-12-11T22:00:08.148Z",
+    "appname": "kwinklineup",
+    "version": "1.0.15",
+    "platform": "all",
+    "fpk": "kwinklineup_1.0.15_all_20261211.fpk",
+    "commit": "723badf",
+    "note": ""
   }
 ]
