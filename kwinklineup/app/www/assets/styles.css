@@ -438,49 +438,6 @@ label { display: block; font-size: 12.5px; color: var(--text-soft); margin: 10px
   .main { padding: 16px 14px 36px; }
 }
 
-/* 仓库入口：地址由服务端从 repo-links.js 注入，交互见 assets/repo-badge.js。
- * 颜色全部走同名主题变量，亮暗两套主题下都遵循同一套语义。 */
-.repo-badge {
-  position: fixed; right: 14px; bottom: 14px; z-index: 2147483000;
-  font: 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-.repo-badge-btn {
-  display: flex; align-items: center; gap: 6px;
-  padding: 8px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
-  background: var(--overlay-strong); color: var(--on-overlay);
-  cursor: pointer; box-shadow: var(--shadow-md); backdrop-filter: blur(6px);
-}
-.repo-badge-btn:hover, .repo-badge-btn:focus-visible {
-  border-color: var(--primary); color: var(--on-overlay);
-}
-.repo-badge-icon { flex: none; }
-
-.repo-modal {
-  position: fixed; inset: 0; z-index: 2147483001;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--overlay); padding: 16px;
-}
-.repo-modal-card {
-  width: min(92vw, 520px); padding: 20px;
-  border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg);
-}
-.repo-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.repo-modal-title { font-size: 16px; }
-.repo-modal-close {
-  border: 0; background: transparent; color: var(--text-soft);
-  font-size: 20px; line-height: 1; cursor: pointer;
-}
-.repo-modal-close:hover, .repo-modal-close:focus-visible { color: var(--text); }
-.repo-modal-hint { margin: 14px 0 8px; color: var(--text-soft); }
-.repo-modal-input {
-  width: 100%; padding: 9px 10px; border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text);
-  font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-.repo-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.repo-modal-tip { min-height: 1.4em; margin-top: 8px; color: var(--primary); font-size: 13px; }
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }

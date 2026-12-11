@@ -20,6 +20,7 @@ const REPO_LINKS = require('./repo-links');
 const { SourcesConfig } = require('./sources-config');
 const META = require('./metadata-sources');
 const REFRESH = require('./metadata-refresh');
+const UPDATE_CHECK = require('./update-check');
 
 class ApiError extends Error {
   constructor(status, code, message, fields) {
@@ -183,6 +184,13 @@ route('GET', 'health', (ctx) => ok({
   mode: ctx.env.gatewayPrefix ? 'gateway' : 'standalone',
   time: new Date().toISOString()
 }));
+
+/**
+ * 检查更新：服务端代理 Gitee releases/latest。
+ * 前端 CSP 是 connect-src 'self'，不能直连外部，必须由服务端代取。
+ * 取不到更新源时仍返回 ok:false 的业务对象，前端降级为「请到应用中心更新」。
+ */
+route('GET', 'update-check', async () => ok(await UPDATE_CHECK.checkUpdate()));
 
 route('GET', 'bootstrap', (ctx) => {
   const member = ctx.member;
