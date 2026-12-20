@@ -23,6 +23,12 @@
   不进 `lineup.json`、不进前端（只回显掩码）、不进日志 / `.fpk` / Git；
   所有外部请求由服务端代理发起，前端 CSP `connect-src 'self'` 不允许直连外部。
 - 数据存 `DATA_DIR/lineup.json`，单进程原子写；损坏时拒绝启动，绝不静默重置。
+- **fpk 容器网络（1.0.20，应用中心审核红线）**：`app/docker/docker-compose.yaml` 必须
+  `network_mode: bridge` 复用 Docker 内置 bridge，**禁止声明 `networks` / `ipam` / `subnet`**
+  —— 不写 network_mode 时 compose 会自动建 `<项目名>_default` 自定义 bridge，
+  额外占用网段会被审核驳回。本形态对外只有 `${TRIM_APPDEST}/app.sock` 一个 Unix Socket，
+  无入站端口、无容器间互访，独立网络没有必要性；`scripts/check-package.mjs` 已加阻断式断言。
+  `deploy/` 两份 compose 属独立 Docker 形态（不进 fpk），不受此条约束。
 - 前端无构建步骤，`app/www/` 即产物；`<base href>` 由服务端注入，页内 API 一律相对路径。
 - 网关身份 `X-Trim-*` 只在 `GATEWAY_PREFIX` 已设置（Unix Socket 形态）时才可信；
   独立 Docker 的 TCP 入口必须完全忽略这些头，只认 Bearer。

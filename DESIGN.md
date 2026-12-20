@@ -237,6 +237,11 @@ GATEWAY_PREFIX 未设置（独立 Docker）
 ```
 
 - 服务端 `SOCKET_PATH` 非空 → 监听 Unix Socket；否则监听 `0.0.0.0:${PORT:-8787}`。
+- **网络（1.0.20）**：fpk compose 用 `network_mode: bridge` 复用 Docker 内置 bridge，
+  不声明 `networks` / `ipam` / `subnet`，不新建网络、不占用额外网段。
+  原因是本形态只经 `${TRIM_APPDEST}/app.sock` 一个 Unix Socket 对外（绑定挂载共享给统一网关），
+  既无入站端口也无容器间互访需求，独立网络没有任何必要性；
+  `scripts/check-package.mjs` 对该契约做阻断式断言，防止 compose 默认网络回归。
 - `DATA_DIR` 默认 `./.dev-data`；容器里为 `/data`（fpk 挂 `${TRIM_PKGVAR}/data`，升级保留）。
 - 前端 `<base href>` 由服务端按 `GATEWAY_PREFIX` 动态注入；请求恰好等于前缀且无尾斜杠 → 302 补斜杠。
 - 页内 API 一律用 `new URL('api/', document.baseURI)` 计算的相对基址，绝不写死 `/api/...`。

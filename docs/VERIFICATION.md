@@ -30,6 +30,7 @@
 | B3 | 核对页面请求 URL | 浏览器 F12 → Network/性能面板，刷新 | 所有请求都形如 `https://<NAS>/app/kwinklineup/api/...` 与 `/app/kwinklineup/assets/...`；**没有裸 `/api/...` 请求**（那会打到门户根） |
 | B4 | 静态资源 | F12 → Network，过滤 `app.js` / `styles.css` | 两者都是 **200** 且 `Content-Type` 分别为 `text/javascript` / `text/css`（不是 `text/html`，否则是 SPA fallback 骗过了） |
 | B5 | 网关身份 | 看右上角「当前用户」 | 显示你的 fnOS 用户名；管理员账号带「· 管理员」；**没有出现登录框**（网关形态由 fnOS 统一登录） |
+| B6 | 网络复用（1.0.20） | SSH 到 NAS 执行 `docker network ls`，再 `docker inspect kwinklineup-api --format '{{.HostConfig.NetworkMode}}'` | 输出为 **`bridge`**；`network ls` 里没有 `kwinklineup` 相关的新增网络（不占额外网段）；B2 页面仍正常 |
 
 **出问题请给我**：B2 整页截图、B3 中前 10 条请求的 **完整 URL**、B4 的响应头、浏览器 Console 全部红色报错原文。
 

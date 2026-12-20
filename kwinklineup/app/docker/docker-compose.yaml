@@ -8,19 +8,29 @@
 # ⚠️ 运行数据（lineup.json）挂 ${TRIM_PKGVAR}/data，升级保留；
 #    绝不挂安装目录本身（历史教训：升级会清空用户数据）。
 # ⚠️ container_name 必须与 cmd/main 的 status 检查一致。
+# ⚠️ 网络必须复用 Docker 内置 bridge，**不得新建网络**（应用中心审核红线）：
+#    不写 network_mode 时 compose 会自动创建 <项目名>_default 自定义 bridge，
+#    额外占用一个网段 → 审核驳回。这里显式 network_mode: bridge 接入内置 bridge，
+#    且不声明 networks / ipam / subnet，不占用任何新增网段。
+#    本应用对外入口只有 ${TRIM_APPDEST}/app.sock 这一个 Unix Socket（靠绑定挂载共享给
+#    统一网关），不需要容器入站端口、不需要容器间互访，bridge 只用于出站（外部元数据检索）。
 
 services:
   api:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: kwinklineup:1.0.18
+    image: kwinklineup:1.0.20
     container_name: kwinklineup-api
     restart: unless-stopped
+
+    # 复用 Docker 内置 bridge（docker0 已存在），不新建网络、不占新网段。
+    network_mode: bridge
+
     environment:
       - GATEWAY_PREFIX=/app/kwinklineup
       - SOCKET_PATH=/host/app.sock
-      - APP_VERSION=1.0.18
+      - APP_VERSION=1.0.20
       - DATA_DIR=/data
       - STATIC_DIR=/srv/www
       - SEED_DEMO=1

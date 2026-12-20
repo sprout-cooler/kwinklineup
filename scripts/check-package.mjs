@@ -74,6 +74,13 @@ const composeFpk = read('kwinklineup/app/docker/docker-compose.yaml');
 if (!composeFpk.includes(`${APP}:${V}`)) E('fpk compose 的 image 标签与 manifest 版本不一致（C2）');
 if (!composeFpk.includes('/host/app.sock')) E('fpk compose 未在 /host/app.sock 创建网关 socket');
 if (!composeFpk.includes('container_name: kwinklineup-api')) E('fpk compose 的 container_name 与 cmd/main 不一致');
+// 网络复用（应用中心审核红线）：不得新建 Docker 网络、不得占用额外网段。
+// 不写 network_mode 时 compose 会自动建 <项目名>_default 自定义 bridge → 驳回。
+const composeFpkBody = composeFpk.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
+if (/^\s*networks\s*:/m.test(composeFpkBody)) E('fpk compose 不得声明 networks（会新建自定义 bridge 并额外占用网段）');
+if (/^\s*(ipam|subnet|gateway)\s*:/m.test(composeFpkBody)) E('fpk compose 不得声明 ipam / subnet / gateway（额外占用网段）');
+if (/^\s*driver\s*:\s*bridge\s*$/m.test(composeFpkBody)) E('fpk compose 不得自建 bridge 驱动网络');
+if (!/^\s*network_mode:\s*(bridge|host|none)\s*$/m.test(composeFpkBody)) E('fpk compose 必须复用内置网络：network_mode: bridge|host|none');
 const mainText = read('kwinklineup/cmd/main');
 if (!mainText.includes('CONTAINER_NAME="kwinklineup-api"')) E('cmd/main 的容器名与 compose 不一致');
 if (!mainText.includes('exit 3')) E('cmd/main 的 status 分支必须返回 3');

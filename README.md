@@ -1,6 +1,6 @@
 # 片单 · kwinklineup
 
-**当前版本：1.0.18**
+**当前版本：1.0.20**
 
 一个只维护**元数据**的家庭影视片单应用：收藏和管理电影、剧集、纪录片、动画的标题、类型、年份、导演/演员、简介、封面链接、资料链接与标签。
 
@@ -104,6 +104,12 @@ npm run build:fpk      # 自动递增版本 → 同步版本 → 编码统一 �
 **不要手工 `fnpack build`**，会绕过版本递增与门禁。
 
 安装到真机后的验证清单见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)（真机由你执行）。
+
+> **网络**：fpk 容器**不新建任何 Docker 网络**——compose 里不声明 `networks` / `ipam` / `subnet`，
+> 而是 `network_mode: bridge` 直接复用 Docker 内置 bridge（不额外占用网段）。
+> 对外入口只有 `${TRIM_APPDEST}/app.sock` 这一个 Unix Socket（由统一网关经绑定挂载访问），
+> 既不需要容器入站端口，也不需要容器间互访；bridge 只承担出站（外部元数据检索）。
+> 结构门禁 `scripts/check-package.mjs` 会拦下任何自建网络，防止回归。
 
 ---
 
