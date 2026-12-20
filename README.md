@@ -15,7 +15,8 @@
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---|
-| 未发布（镜像） | 2026-12-20 | 官方 Docker 镜像补推为**双架构**：`kwink/kwinklineup:1.0.20` 与 `latest` 为同一多架构 index（`linux/amd64` + `linux/arm64`）；应用代码与 fpk 无改动。注意 `scripts/publish-image.sh` 目前仍只构建单架构，下次发版需按 0-K 改造 |
+| 未发布（工具链） | 2026-12-20 | `scripts/publish-image.sh` **改为默认双架构**：分架构 `--load` 构建（`linux/amd64` + `linux/arm64`，带 `--network host`）→ 分别推 `:<版本>-<arch>` → `buildx imagetools create` 合成 `<版本>` 与 `latest`（同一 index digest）→ `docker manifest inspect` 回读断言。新增 `--dry-run` / `--no-push` / `--single-arch` / `--allow-overwrite`；已发布版本默认拒绝覆盖；任一架构失败立即非零退出，`latest` 不会被降级成残缺镜像。`scripts/release.mjs` 发版链路已接入（`--no-image` 跳过） |
+| 未发布（镜像） | 2026-12-20 | 官方 Docker 镜像补推为**双架构**：`kwink/kwinklineup:1.0.20` 与 `latest` 为同一多架构 index（`linux/amd64` + `linux/arm64`）；应用代码与 fpk 无改动 |
 | 1.0.18 | 2026-12-18 | 检查更新与共享胶囊的健壮性收口（不改版式、不改接口契约）：① 后端在更新源**响应体中途断连**时立即降级提示 —— 原来只监听了 `req` 的 error，`res` 的错误没人接，Promise 永不 settle（实测 3.5s 仍未返回，前端只能空转到自己 12s 超时）；② 响应体加 512 KiB 上限（实测现网发行版接口响应 2820 字节），异常大响应不再无上限缓冲；③ 版本号比较修正：`normalize()` 改为先 trim 再去 `v` 前缀（原来反着来，带空白的 tag 会被当成 0.x，且 `latest` 回给前端会变成 `vv1.2.3`）；④ 共享脚本：点 × 或点遮罩关闭弹窗后不再残留 document 级键盘监听，版本徽章请求加 `cache: 'no-store'` 不再显示升级前的旧版本号；⑤ 单测 7 → 13 条（补响应中断、超上限、非 JSON、版本比较边界）。 |
 | 1.0.16 | 2026-12-13 | 为 /api/update-check 补 404 / 超时 / 无版本号三条负向单测，断言"降级返回而不是抛错" |
 | 1.0.15 | 2026-12-12 | 顶栏标题旁新增带边框的版本徽章，右下角原来的「源码」浮动按钮收敛成同一个胶囊里的「源码 + 检查更新」两个按钮；新增服务端接口 `GET /api/update-check` 代理 Gitee 发行版查询（前端 CSP `connect-src 'self'` 不变，浏览器不直连外部）；有新版时弹窗说明并引导去飞牛应用中心更新（附发行版地址与复制），取不到更新源或外网不通时降级为「请到应用中心更新」，不白屏不报错；仓库入口的交互从项目内联实现换成项目群共享脚本 `app/www/assets/fn-app-chrome.js`（源文件 `_shared/fn-app-chrome.js`） |
@@ -70,7 +71,21 @@ docker compose -f deploy/docker-compose.hub.yaml up -d
 ```
 
 发布线：`bash scripts/publish-image.sh`。脚本从 `kwinklineup/manifest` 读取版本，
-构建 `kwink/kwinklineup:<版本>` 与 `:latest`，推送后拉取回读并核对 digest。
+**默认双架构**（`linux/amd64` + `linux/arm64`）：分架构 `--load` 构建 → 分别推
+`kwink/kwinklineup:<版本>-<arch>` → `buildx imagetools create` 同时产出
+`kwink/kwinklineup:<版本>` 与 `:latest`（同一 index digest），最后 `docker manifest inspect`
+回读断言两架构齐全。任一架构失败立即非零退出，不会把 `latest` 指向残缺镜像。
+
+```bash
+bash scripts/publish-image.sh                  # 默认：双架构构建 + 推送
+bash scripts/publish-image.sh --dry-run        # 只打印将执行的命令
+bash scripts/publish-image.sh --no-push        # 只构建（本地校验）
+bash scripts/publish-image.sh --single-arch    # 单架构快速出口（应急；会让 latest 降级）
+```
+
+> 前置：本机 `docker login`；`PUSH_PROXY`（或 `HTTP_PROXY`/`HTTPS_PROXY`）指向能访问
+> `registry-1.docker.io` 的代理。已发布版本默认拒绝覆盖，需 `--allow-overwrite`。
+> `node scripts/release.mjs` 发版时会自动调用本脚本（`--no-image` 跳过）。
 
 ### 2.1 独立 Docker · Linux / 第三方 NAS
 
