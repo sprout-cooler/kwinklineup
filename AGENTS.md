@@ -313,6 +313,26 @@ git 能用的个人访问令牌在 API 层会 401，两者不是同一种凭证�
 
 ---
 
+## 🔺 0-K. Docker Hub 镜像同步（本项目落地）
+
+> 完整规则见上级 `FN/AGENTS.md` 铁律 0-K（0-J 亦见上级），本节只列本项目事实，不抄全文。
+
+| 项 | 值 |
+|---|---|
+| 镜像 | `kwink/kwinklineup`（独立部署 compose 用 `kwink/kwinklineup:latest`） |
+| 架构 | `linux/amd64` + `linux/arm64`（2026-12-20 起双架构发布；`scripts/publish-image.sh` 仍只 `docker build` 单架构，属于待改造项） |
+| 版本来源 | `kwinklineup/manifest` 的 `version` |
+| 发布入口 | `bash scripts/publish-image.sh`（推 `:<版本>` 与 `:latest`，推后 `docker pull` 回读 RepoDigest 比对） |
+| 校验 | 脚本已内置回读；手工核对用 `docker manifest inspect kwink/kwinklineup:<版本>` |
+
+- **2026-12-20 已补推 1.0.20 双架构**：`1.0.20` 与 `latest` 同一 index digest
+  `sha256:4d440bbe…`，平台 `linux/amd64` + `linux/arm64`（匿名回读核对）。
+  分架构 tag `1.0.20-amd64` / `1.0.20-arm64` 保留作为来源凭证。
+- ⚠️ **脚本重跑会把 latest 降级**：`scripts/publish-image.sh` 仍是 `docker build` 单架构，
+  下次发版前必须先按上级 0-K 的「分架构构建 + CLI 推送 + imagetools create」流程改造。
+
+---
+
 ## 4. 仓库地址（2026-11-14 已落位）
 
 按项目群铁律，**绝不臆造、绝不跨项目复用仓库 URL**。本项目专属地址（用户提供、
